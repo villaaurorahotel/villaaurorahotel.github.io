@@ -346,7 +346,7 @@ tr:hover td{background:var(--surface2)}
       <h1>DeskFlow</h1>
       <span id="prop-name">La mia struttura</span>
       <span id="utente-corrente-badge" style="display:none;font-size:10.5px;font-weight:700;color:var(--accent);margin-top:2px"></span>
-      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 10/12/2026 · 14:40</span>
+      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 16/12/2026 · 14:30</span>
     </div>
     <button id="btn-refresh-globale" onclick="refreshDatiCorrenti()" title="Aggiorna tutti i dati senza cambiare pagina" style="width:calc(100% - 24px);margin:0 12px 8px;background:var(--accent);color:#fff;border:none;border-radius:8px;padding:9px 12px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
       <span id="btn-refresh-icon">🔄</span> Aggiorna dati
@@ -27292,14 +27292,19 @@ function renderSitoWeb() {
     '</div>';
 }
 
-
 // ════════════════════════════════════════════════════════════════════════════
 // SPESE DELLA STRUTTURA — bollette, condominio, manutenzione, tasse… ogni spesa con data, lavoro svolto,
 // fornitore e importo. Le spese registrate entrano nella Previsione di cassa (riga "Spese registrate") e nel
-// costo minimo della camera. Dati: blob 'spese' = { voci:[{id,data,cat,desc,fornitore,importo,metodo,fattura,nota,rip,fino}] }
+// costo minimo della camera. Dati: blob 'spese' = { voci:[{id,tipo,stato,data,cat,desc,fornitore,importo,metodo,fattura,rifpag,nota,rip,fino,allegato}] }
+// tipo: bolletta|f24|bollettino|fattura|rata|tassa|altro — stato: 'pagata' | 'dapagare' — data = data di pagamento (o scadenza se da pagare)
+// allegato = { url, nome, path } (file caricato su Supabase Storage, bucket room_photos, cartella spese/)
 // rip: '' (una volta) | 'mensile' | 'bimestrale' | 'trimestrale' | 'annuale'  — fino: 'AAAA-MM' (facoltativo)
 // ════════════════════════════════════════════════════════════════════════════
-var SP_CAT = ['Luce', 'Acqua', 'Gas', 'Internet e telefono', 'Condominio', 'Manutenzione e riparazioni', 'Pulizie e lavanderia', 'Biancheria e forniture', 'Tasse e imposte (IMU, TARI)', 'Assicurazione', 'Commercialista e consulenze', 'Software e abbonamenti', 'Pubblicità', 'Mutuo / affitto', 'Altro'];
+var SP_CAT = ['Luce', 'Acqua', 'Gas', 'Internet e telefono', 'Condominio', 'Manutenzione e riparazioni', 'Pulizie e lavanderia', 'Biancheria e forniture', 'Tasse e imposte (IMU, TARI)', 'F24 / imposte e contributi', 'IVA', 'Assicurazione', 'Commercialista e consulenze', 'Software e abbonamenti', 'Pubblicità', 'Mutuo / affitto', 'Altro'];
+var SP_TIPI = { bolletta: 'Bolletta (luce, acqua, gas, internet)', f24: 'F24', bollettino: 'Bollettino / PagoPA', fattura: 'Fattura fornitore', rata: 'Rata / mutuo / affitto', tassa: 'Tassa / imposta (IMU, TARI…)', altro: 'Altro' };
+var SP_TIPO_CAT = { bolletta: '', f24: 'F24 / imposte e contributi', bollettino: '', fattura: 'Manutenzione e riparazioni', rata: 'Mutuo / affitto', tassa: 'Tasse e imposte (IMU, TARI)', altro: '' };
+var SP_TIPO_RIF = { bolletta: 'N. cliente / POD / PDR', f24: 'Codice tributo e periodo (es. 6099 – 2026)', bollettino: 'Codice avviso PagoPA o n. conto postale', fattura: 'N. fattura', rata: 'N. rata / contratto', tassa: 'Codice tributo / n. avviso', altro: 'Riferimento' };
+var spAllegato = null;
 var SP_METODI = ['Bonifico', 'Contanti', 'Carta', 'Addebito in conto', 'Altro'];
 var SP_RIP = { '': 'Una volta sola', mensile: 'Ogni mese', bimestrale: 'Ogni 2 mesi', trimestrale: 'Ogni 3 mesi', annuale: 'Ogni anno' };
 var spAnno = null, spEdit = null, spFiltro = { cat: '', q: '' };
@@ -27339,35 +27344,122 @@ function spFmt(n) { return (parseFloat(n) || 0).toLocaleString('it-IT', { minimu
 
 function spLeggiForm() {
   var g = function(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; };
-  return { data: g('sp-data'), cat: g('sp-cat'), desc: g('sp-desc'), fornitore: g('sp-forn'), importo: parseFloat(g('sp-imp').replace(',', '.')) || 0, metodo: g('sp-met'), fattura: g('sp-fatt'), nota: g('sp-nota'), rip: g('sp-rip'), fino: g('sp-fino') };
+  var rip = g('sp-rip');
+  return { tipo: g('sp-tipo') || 'altro', stato: rip ? 'pagata' : (g('sp-stato') || 'pagata'), data: g('sp-data'), cat: g('sp-cat'), desc: g('sp-desc'), fornitore: g('sp-forn'), importo: parseFloat(g('sp-imp').replace(',', '.')) || 0, metodo: g('sp-met'), fattura: g('sp-fatt'), rifpag: g('sp-rif'), nota: g('sp-nota'), rip: rip, fino: g('sp-fino'), allegato: spAllegato || null };
 }
 function spSalva() {
-  var f = spLeggiForm();
-  if (!f.data) { showToast('Scegli la data della spesa'); return; }
+  var f = spLeggiForm(); if (spUploadInCorso) { showToast('Attendi: il file si sta caricando'); return; }
+  if (!f.data) { showToast(f.stato === 'dapagare' ? 'Scegli la scadenza' : 'Scegli la data della spesa'); return; }
   if (!(f.importo > 0)) { showToast('Scrivi l\'importo'); return; }
   if (!f.cat) f.cat = 'Altro';
   var d = speseGet();
-  if (spEdit) { var i = d.voci.findIndex(function(x) { return x.id === spEdit; }); if (i >= 0) { f.id = spEdit; d.voci[i] = f; } }
+  if (spEdit) { var i = d.voci.findIndex(function(x) { return x.id === spEdit; }); if (i >= 0) { var prev = d.voci[i].allegato; if (prev && (!f.allegato || f.allegato.path !== prev.path)) spRimuoviFile(prev); f.id = spEdit; d.voci[i] = f; } }
   else { f.id = 'sp' + Date.now(); d.voci.push(f); }
-  speseSalvaDati(d); spEdit = null; spAnno = parseInt(f.data.slice(0, 4));
+  speseSalvaDati(d); spEdit = null; spAllegato = null; spAnno = parseInt(f.data.slice(0, 4));
   showToast('✓ Spesa salvata'); renderSpese();
 }
-function spModifica(id) { spEdit = id; renderSpese(); var el = document.getElementById('sp-form'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-function spAnnullaModifica() { spEdit = null; renderSpese(); }
+function spModifica(id) { spEdit = id; var vv = speseGet().voci.filter(function(x) { return x.id === id; })[0]; spAllegato = (vv && vv.allegato) || null; renderSpese(); var el = document.getElementById('sp-form'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+function spAnnullaModifica() { spEdit = null; spAllegato = null; renderSpese(); }
 function spElimina(id) {
   var v = speseGet().voci.filter(function(x) { return x.id === id; })[0]; if (!v) return;
   if (!confirm('Eliminare "' + (v.desc || v.cat) + '" (' + spFmt(v.importo) + ')' + (v.rip ? '\nVerranno tolte anche tutte le ripetizioni.' : '') + '?')) return;
-  var d = speseGet(); d.voci = d.voci.filter(function(x) { return x.id !== id; }); speseSalvaDati(d); spEdit = null; renderSpese();
+  spRimuoviFile(v.allegato);
+  var d = speseGet(); d.voci = d.voci.filter(function(x) { return x.id !== id; }); speseSalvaDati(d); spEdit = null; spAllegato = null; renderSpese();
 }
 function spExcel() {
   if (typeof XLSX === 'undefined') { showToast('Libreria Excel non disponibile'); return; }
   var anno = spAnnoCorrente(), oc = speseOccorrenze(anno + '-01-01', anno + '-12-31');
-  var righe = oc.map(function(o) { return [fmtDataPlain(o.data), o.v.cat, o.v.desc, o.v.fornitore, o.importo, o.v.metodo, o.v.fattura, o.v.rip ? SP_RIP[o.v.rip] : '', o.v.nota]; });
-  var ws = XLSX.utils.aoa_to_sheet([['Data', 'Categoria', 'Lavoro / descrizione', 'Fornitore', 'Importo €', 'Pagato con', 'Rif. fattura', 'Ripetizione', 'Nota']].concat(righe));
-  ws['!cols'] = [{ wch: 12 }, { wch: 26 }, { wch: 34 }, { wch: 22 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 30 }];
+  var righe = oc.map(function(o) { return [fmtDataPlain(o.data), SP_TIPI[o.v.tipo] || '', o.v.cat, o.v.desc, o.v.fornitore, o.importo, o.v.stato === 'dapagare' ? 'Da pagare' : 'Pagata', o.v.metodo, o.v.fattura, o.v.rifpag || '', o.v.rip ? SP_RIP[o.v.rip] : '', o.v.nota, (o.v.allegato && o.v.allegato.url) || '']; });
+  var ws = XLSX.utils.aoa_to_sheet([['Data (pagamento/scadenza)', 'Tipo', 'Categoria', 'Lavoro / descrizione', 'Fornitore', 'Importo €', 'Stato', 'Pagato con', 'N. fattura', 'Riferimento pagamento', 'Ripetizione', 'Nota', 'Allegato']].concat(righe));
+  ws['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 26 }, { wch: 34 }, { wch: 22 }, { wch: 12 }, { wch: 11 }, { wch: 16 }, { wch: 12 }, { wch: 26 }, { wch: 14 }, { wch: 30 }, { wch: 40 }];
   var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Spese ' + anno); XLSX.writeFile(wb, 'spese-' + anno + '.xlsx');
 }
 function spFiltra(k, v) { spFiltro[k] = v; renderSpese(); }
+
+var spUploadInCorso = false;
+function spBadgeStatoHtml(v) {
+  if (v.stato !== 'dapagare') return '';
+  var scad = v.data < today();
+  return '<div style="display:inline-block;font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 6px;margin-bottom:2px;background:' + (scad ? '#fde2e2' : '#fff3cd') + ';color:' + (scad ? '#a61e1e' : '#856404') + '">' + (scad ? 'SCADUTA' : 'DA PAGARE') + '</div><br>';
+}
+function spLinkAllegato(v) { return (v.allegato && v.allegato.url) ? '<div><a href="' + cassaEsc(v.allegato.url) + '" target="_blank" rel="noopener" style="font-size:11.5px">📎 Apri documento</a></div>' : ''; }
+function spBoxAllegato() {
+  if (!spAllegato) return '<span style="font-size:12px;color:var(--text3)">Nessun file allegato.</span>';
+  var pdf = /\.pdf($|\?)/i.test(spAllegato.url || '');
+  return '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' + (pdf ? '<span style="font-size:26px">📄</span>' : '<a href="' + cassaEsc(spAllegato.url) + '" target="_blank" rel="noopener"><img src="' + cassaEsc(spAllegato.url) + '" style="height:70px;border-radius:6px;border:1px solid var(--border2)"></a>') +
+    '<div style="font-size:12.5px"><a href="' + cassaEsc(spAllegato.url) + '" target="_blank" rel="noopener">' + cassaEsc(spAllegato.nome || 'Documento') + '</a><br><span style="color:var(--text3)">Allegato — verrà salvato con la spesa</span></div><button class="btn btn-sm" onclick="spTogliAllegato()">✕ Togli</button></div>';
+}
+function spAggiornaBox() { var b = document.getElementById('sp-allegato-box'); if (b) b.innerHTML = spBoxAllegato(); }
+function spTogliAllegato() { spAllegato = null; var f = document.getElementById('sp-file'); if (f) f.value = ''; spAggiornaBox(); }
+function spRimuoviFile(all) { try { if (all && all.path && supabaseClient) supabaseClient.storage.from('room_photos').remove([all.path]).then(function() {}, function() {}); } catch (e) {} }
+function spComprimi(file) {
+  return new Promise(function(ok, ko) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function() {
+      var max = 1800, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h)), cv = document.createElement('canvas');
+      cv.width = Math.round(w * k); cv.height = Math.round(h * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url); cv.toBlob(function(b) { b ? ok(b) : ko(new Error('compressione')); }, 'image/jpeg', 0.82);
+    };
+    img.onerror = function() { URL.revokeObjectURL(url); ko(new Error('immagine non leggibile')); };
+    img.src = url;
+  });
+}
+async function spCaricaFile(inp) {
+  var f = inp.files && inp.files[0]; if (!f) return;
+  if (!supabaseClient) { showToast('Supabase non collegato: impossibile caricare il file'); inp.value = ''; return; }
+  var pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name), img = /^image\//.test(f.type);
+  if (!pdf && !img) { showToast('Scegli un PDF oppure una foto'); inp.value = ''; return; }
+  if (f.size > 15 * 1024 * 1024) { showToast('File troppo grande (massimo 15 MB)'); inp.value = ''; return; }
+  spUploadInCorso = true; var box = document.getElementById('sp-allegato-box'); if (box) box.innerHTML = '<span style="font-size:12.5px">⏳ Caricamento in corso…</span>';
+  try {
+    var blob = f, ext = pdf ? 'pdf' : ((f.name.split('.').pop() || 'jpg').toLowerCase()), ct = pdf ? 'application/pdf' : (f.type || 'image/jpeg');
+    if (img) { try { blob = await spComprimi(f); ext = 'jpg'; ct = 'image/jpeg'; } catch (e) { blob = f; } }
+    var path = 'spese/' + new Date().getFullYear() + '/' + Date.now() + '_' + Math.random().toString(36).slice(2, 10) + '.' + ext;
+    var up = await supabaseClient.storage.from('room_photos').upload(path, blob, { upsert: true, contentType: ct });
+    if (up.error) throw up.error;
+    var pub = supabaseClient.storage.from('room_photos').getPublicUrl(path);
+    spAllegato = { url: pub.data.publicUrl, nome: f.name, path: path };
+    showToast('✓ File caricato: ora compila i dati e premi Aggiungi spesa');
+  } catch (err) {
+    console.error(err); spAllegato = null;
+    alert('⚠ Caricamento del file non riuscito.\n\n' + ((err && err.message) || JSON.stringify(err)));
+  }
+  spUploadInCorso = false; inp.value = ''; spAggiornaBox();
+}
+function spTipoCambia() {
+  var t = document.getElementById('sp-tipo').value, cat = document.getElementById('sp-cat'), rif = document.getElementById('sp-rif');
+  if (rif) rif.placeholder = SP_TIPO_RIF[t] || 'Riferimento';
+  var mapped = SP_TIPO_CAT[t]; if (cat && mapped && (!cat.value || Object.keys(SP_TIPO_CAT).some(function(k) { return SP_TIPO_CAT[k] === cat.value; }))) cat.value = mapped;
+}
+function spStatoCambia() {
+  var st = document.getElementById('sp-stato').value, lab = document.getElementById('sp-data-lab'), rip = document.getElementById('sp-rip');
+  if (lab) lab.textContent = st === 'dapagare' ? 'Scadenza' : 'Data pagamento';
+  if (rip) { if (st === 'dapagare') rip.value = ''; rip.disabled = (st === 'dapagare'); }
+}
+function spSegnaPagata(id) {
+  var v = speseGet().voci.filter(function(x) { return x.id === id; })[0]; if (!v) return;
+  showModal('Segna come pagata', '<div style="font-size:13px;margin-bottom:10px"><strong>' + cassaEsc(v.desc || v.cat) + '</strong> — ' + spFmt(v.importo) + '</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap"><div><label style="font-size:11px;font-weight:700;display:block">Pagata il</label><input type="date" id="sp-pg-data" value="' + today() + '" style="padding:6px"></div>' +
+    '<div><label style="font-size:11px;font-weight:700;display:block">Pagata con</label><select id="sp-pg-met" style="padding:6px">' + SP_METODI.map(function(m) { return '<option' + (v.metodo === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div></div>',
+    '<button class="btn" onclick="closeModal()">Annulla</button><button class="btn btn-primary" onclick="spConfermaPagata(\'' + id + '\')">✓ Conferma pagamento</button>', '420px');
+}
+function spConfermaPagata(id) {
+  var d = speseGet(), v = d.voci.filter(function(x) { return x.id === id; })[0]; if (!v) return;
+  var dt = document.getElementById('sp-pg-data').value; if (!dt) { showToast('Scegli la data'); return; }
+  v.scadOrig = v.scadOrig || v.data; v.stato = 'pagata'; v.data = dt; v.metodo = document.getElementById('sp-pg-met').value;
+  speseSalvaDati(d); closeModal(); showToast('✓ Segnata come pagata'); renderSpese();
+}
+function spScadenzeHtml() {
+  var dp = speseGet().voci.filter(function(v) { return v.stato === 'dapagare' && !v.rip; }).sort(function(a, b) { return a.data.localeCompare(b.data); });
+  if (!dp.length) return '';
+  var oggi = today(), tra7 = addDays(oggi, 7), tot = dp.reduce(function(s, v) { return s + (parseFloat(v.importo) || 0); }, 0);
+  return '<div class="card" style="margin-bottom:16px;border-left:4px solid #8b5cf6"><div class="card-header"><span class="card-title">⏰ Da pagare — ' + dp.length + ' scadenz' + (dp.length === 1 ? 'a' : 'e') + ', totale ' + spFmt(tot) + '</span></div><div class="modal-body"><table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>' +
+    dp.map(function(v) {
+      var scad = v.data < oggi, vic = !scad && v.data <= tra7;
+      return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px;white-space:nowrap;font-weight:700;color:' + (scad ? '#a61e1e' : (vic ? '#b45309' : 'var(--text1)')) + '">' + fmtDate(v.data) + (scad ? ' · scaduta' : (vic ? ' · a breve' : '')) + '</td><td>' + cassaEsc((SP_TIPI[v.tipo] || '').split(' (')[0]) + '</td><td>' + cassaEsc(v.desc || v.cat) + (v.fornitore ? ' <span style="color:var(--text3)">— ' + cassaEsc(v.fornitore) + '</span>' : '') + (v.rifpag ? '<div style="font-size:11px;color:var(--text3)">' + cassaEsc(v.rifpag) + '</div>' : '') + '</td><td style="text-align:right;font-weight:700;white-space:nowrap">' + spFmt(v.importo) + '</td>' +
+        '<td style="white-space:nowrap;text-align:right">' + (v.allegato && v.allegato.url ? '<a class="btn btn-sm" href="' + cassaEsc(v.allegato.url) + '" target="_blank" rel="noopener" title="Apri il documento">📎</a> ' : '') + '<button class="btn btn-sm btn-primary" onclick="spSegnaPagata(\'' + v.id + '\')">✓ Pagata</button> <button class="btn btn-sm" onclick="spModifica(\'' + v.id + '\')">✎</button></td></tr>';
+    }).join('') + '</tbody></table></div></div>';
+}
 
 function renderSpese() {
   var el = document.getElementById('page-spese'); if (!el) return;
@@ -27399,23 +27491,27 @@ function renderSpese() {
   var lista = oc.filter(function(o) { return (!spFiltro.cat || o.v.cat === spFiltro.cat) && (!q || ((o.v.desc || '') + ' ' + (o.v.fornitore || '') + ' ' + (o.v.cat || '') + ' ' + (o.v.fattura || '')).toLowerCase().indexOf(q) >= 0); }).reverse();
   var righe = lista.map(function(o) {
     var v = o.v;
-    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px;white-space:nowrap">' + fmtDate(o.data) + (v.rip ? ' <span title="' + SP_RIP[v.rip] + '">🔁</span>' : '') + '</td><td>' + cassaEsc(v.cat) + '</td><td>' + cassaEsc(v.desc) + (v.nota ? '<div style="font-size:11px;color:var(--text3)">' + cassaEsc(v.nota) + '</div>' : '') + '</td><td>' + cassaEsc(v.fornitore) + '</td><td style="text-align:right;font-weight:700;white-space:nowrap">' + spFmt(o.importo) + '</td><td style="font-size:12px">' + cassaEsc(v.metodo) + (v.fattura ? '<div style="font-size:11px;color:var(--text3)">fatt. ' + cassaEsc(v.fattura) + '</div>' : '') + '</td>' +
-      '<td style="white-space:nowrap"><button class="btn btn-sm" title="Modifica' + (v.rip ? ' (anche le ripetizioni)' : '') + '" onclick="spModifica(\'' + v.id + '\')">✎</button> <button class="btn btn-sm" style="color:var(--red)" title="Elimina" onclick="spElimina(\'' + v.id + '\')">✕</button></td></tr>';
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:6px;white-space:nowrap">' + fmtDate(o.data) + (v.rip ? ' <span title="' + SP_RIP[v.rip] + '">🔁</span>' : '') + '</td><td>' + cassaEsc(v.cat) + (v.tipo && v.tipo !== 'altro' ? '<div style="font-size:11px;color:var(--text3)">' + cassaEsc((SP_TIPI[v.tipo] || '').split(' (')[0]) + '</div>' : '') + '</td><td>' + spBadgeStatoHtml(v) + cassaEsc(v.desc) + (v.nota ? '<div style="font-size:11px;color:var(--text3)">' + cassaEsc(v.nota) + '</div>' : '') + '</td><td>' + cassaEsc(v.fornitore) + '</td><td style="text-align:right;font-weight:700;white-space:nowrap">' + spFmt(o.importo) + '</td><td style="font-size:12px">' + cassaEsc(v.metodo) + (v.rifpag ? '<div style="font-size:11px;color:var(--text3)">' + cassaEsc(v.rifpag) + '</div>' : '') + spLinkAllegato(v) + (v.fattura ? '<div style="font-size:11px;color:var(--text3)">fatt. ' + cassaEsc(v.fattura) + '</div>' : '') + '</td>' +
+      '<td style="white-space:nowrap">' + (v.stato === 'dapagare' ? '<button class="btn btn-sm btn-primary" title="Segna come pagata" onclick="spSegnaPagata(\'' + v.id + '\')">✓</button> ' : '') + '<button class="btn btn-sm" title="Modifica' + (v.rip ? ' (anche le ripetizioni)' : '') + '" onclick="spModifica(\'' + v.id + '\')">✎</button> <button class="btn btn-sm" style="color:var(--red)" title="Elimina" onclick="spElimina(\'' + v.id + '\')">✕</button></td></tr>';
   }).join('');
   el.innerHTML = '<div class="page-header"><div><div class="page-title">💸 Spese della struttura</div><div class="page-subtitle">Bollette, condominio, manutenzione, tasse: tutto ciò che spendi, con il lavoro svolto e l\'importo</div></div>' +
     '<div class="flex-row"><button class="btn btn-sm" onclick="spExcel()">📊 Esporta Excel</button></div></div><div class="page-content">' +
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><button class="btn btn-sm" onclick="spCambiaAnno(-1)">◀</button><div style="font-weight:800;font-size:18px;min-width:70px;text-align:center">' + anno + '</div><button class="btn btn-sm" onclick="spCambiaAnno(1)">▶</button></div>' +
-    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">' + card('Spese dell\'anno', spFmt(totAnno), '#ef4444') + card('Incassi prenotazioni', spFmt(incassi), '#22c55e') + card('Commissioni OTA (stima)', spFmt(comm), '#f59e0b') +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">' + card('Spese dell\'anno', spFmt(totAnno), '#ef4444') + card('Incassi prenotazioni', spFmt(incassi), '#22c55e') + card('Commissioni OTA (stima)', spFmt(comm), '#f59e0b') + card('Ancora da pagare', spFmt(speseGet().voci.filter(function(v) { return v.stato === 'dapagare' && !v.rip; }).reduce(function(s, v) { return s + (parseFloat(v.importo) || 0); }, 0)), '#8b5cf6') +
       card('Resta (incassi − commissioni − spese)', '<span style="color:' + (resta < 0 ? '#a61e1e' : '#1b6b34') + '">' + spFmt(resta) + '</span>', resta < 0 ? '#ef4444' : '#16a34a') + '</div>' +
-    '<div class="card" id="sp-form" style="margin-bottom:16px"><div class="card-header"><span class="card-title">' + (spEdit ? '✎ Modifica spesa' : '+ Nuova spesa') + '</span></div><div class="modal-body">' +
+    spScadenzeHtml() + '<div class="card" id="sp-form" style="margin-bottom:16px"><div class="card-header"><span class="card-title">' + (spEdit ? '✎ Modifica spesa' : '+ Nuova spesa') + '</span></div><div class="modal-body">' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">' +
-        '<div>' + lab('Data') + '<input type="date" id="sp-data" value="' + (ed.data || today()) + '" ' + inp + '></div>' +
+        '<div style="grid-column:span 2">' + lab('Che cos\'è') + '<select id="sp-tipo" onchange="spTipoCambia()" ' + inp + '>' + Object.keys(SP_TIPI).map(function(k) { return '<option value="' + k + '"' + ((ed.tipo || 'bolletta') === k ? ' selected' : '') + '>' + SP_TIPI[k] + '</option>'; }).join('') + '</select></div>' +
+        '<div>' + lab('Stato') + '<select id="sp-stato" onchange="spStatoCambia()" ' + inp + '><option value="pagata"' + (ed.stato !== 'dapagare' ? ' selected' : '') + '>Già pagata</option><option value="dapagare"' + (ed.stato === 'dapagare' ? ' selected' : '') + '>Da pagare</option></select></div>' +
+        '<div><label id="sp-data-lab" style="font-size:11px;font-weight:700;display:block;margin-bottom:2px">' + (ed.stato === 'dapagare' ? 'Scadenza' : 'Data pagamento') + '</label><input type="date" id="sp-data" value="' + (ed.data || today()) + '" ' + inp + '></div>' +
         '<div>' + lab('Categoria') + '<input type="text" id="sp-cat" list="sp-cat-list" value="' + cassaEsc(ed.cat || '') + '" placeholder="es. Luce, Condominio" ' + inp + '><datalist id="sp-cat-list">' + Object.keys(usate).map(function(c) { return '<option value="' + cassaEsc(c) + '">'; }).join('') + '</datalist></div>' +
         '<div style="grid-column:span 2">' + lab('Lavoro svolto / descrizione') + '<input type="text" id="sp-desc" value="' + cassaEsc(ed.desc || '') + '" placeholder="es. Riparazione caldaia, bolletta bimestre ott-nov" ' + inp + '></div>' +
         '<div>' + lab('Fornitore') + '<input type="text" id="sp-forn" value="' + cassaEsc(ed.fornitore || '') + '" placeholder="es. Enel, idraulico Rossi" ' + inp + '></div>' +
         '<div>' + lab('Importo €') + '<input type="number" step="0.01" min="0" id="sp-imp" value="' + (ed.importo || '') + '" placeholder="0,00" ' + inp + '></div>' +
         '<div>' + lab('Pagato con') + '<select id="sp-met" ' + inp + '>' + SP_METODI.map(function(m) { return '<option' + (ed.metodo === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div>' +
         '<div>' + lab('N. fattura (facoltativo)') + '<input type="text" id="sp-fatt" value="' + cassaEsc(ed.fattura || '') + '" ' + inp + '></div>' +
+        '<div style="grid-column:span 2">' + lab('Riferimento pagamento (facoltativo)') + '<input type="text" id="sp-rif" value="' + cassaEsc(ed.rifpag || '') + '" placeholder="' + cassaEsc(SP_TIPO_RIF[ed.tipo || 'bolletta']) + '" ' + inp + '></div>' +
+        '<div style="grid-column:1/-1;border:1px dashed var(--border2);border-radius:8px;padding:10px">' + lab('📎 Allega la bolletta / F24 / bollettino (PDF o foto)') + '<input type="file" id="sp-file" accept="application/pdf,image/*" onchange="spCaricaFile(this)" style="font-size:12.5px"><div id="sp-allegato-box" style="margin-top:8px">' + spBoxAllegato() + '</div></div>' +
         '<div>' + lab('Si ripete?') + '<select id="sp-rip" ' + inp + '>' + Object.keys(SP_RIP).map(function(k) { return '<option value="' + k + '"' + ((ed.rip || '') === k ? ' selected' : '') + '>' + SP_RIP[k] + '</option>'; }).join('') + '</select></div>' +
         '<div>' + lab('Fino al mese (se si ripete)') + '<input type="month" id="sp-fino" value="' + (ed.fino || '') + '" ' + inp + '></div>' +
         '<div style="grid-column:span 2">' + lab('Nota (facoltativa)') + '<input type="text" id="sp-nota" value="' + cassaEsc(ed.nota || '') + '" ' + inp + '></div>' +
@@ -27428,6 +27524,84 @@ function renderSpese() {
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><input type="text" placeholder="Cerca (fornitore, lavoro…)" value="' + cassaEsc(spFiltro.q) + '" onchange="spFiltra(\'q\',this.value)" style="padding:6px 8px;border:1px solid var(--border2);border-radius:6px;min-width:200px"><select onchange="spFiltra(\'cat\',this.value)" style="padding:6px 8px;border:1px solid var(--border2);border-radius:6px"><option value="">Tutte le categorie</option>' + cats.map(function(c) { return '<option' + (spFiltro.cat === c ? ' selected' : '') + '>' + cassaEsc(c) + '</option>'; }).join('') + '</select></div>' +
       (lista.length ? '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:var(--text3);text-align:left;font-size:11.5px"><th style="padding:5px">Data</th><th>Categoria</th><th>Lavoro / descrizione</th><th>Fornitore</th><th style="text-align:right">Importo</th><th>Pagamento</th><th></th></tr></thead><tbody>' + righe + '</tbody></table></div>' : '<div style="color:var(--text3);font-size:13px;padding:10px 0">Nessuna spesa da mostrare.</div>') +
     '</div></div></div>';
+}
+
+// ═══ AGGIORNAMENTO DIRETTO DEL PMS SU GITHUB (senza passare dal sito GitHub) ═══
+// Il file nuovo viene scelto dal PC e inviato a GitHub con l'API "contents"; GitHub Pages lo pubblica in 1-2 minuti.
+// La chiave (token) resta SOLO nel browser di questo dispositivo (localStorage).
+function ghDefault() {
+  var h = location.hostname, p = location.pathname.split('/').filter(Boolean);
+  var o = { owner: '', repo: '', path: '', branch: 'main' };
+  if (/\.github\.io$/i.test(h)) {
+    o.owner = h.split('.')[0];
+    if (p.length && !/\.html?$/i.test(p[0])) { o.repo = p[0]; o.path = p.slice(1).join('/'); } else { o.repo = o.owner + '.github.io'; o.path = p.join('/'); }
+    if (!o.path || /\/$/.test(location.pathname)) o.path = (o.path ? o.path.replace(/\/?$/, '/') : '') + 'index.html';
+  }
+  return o;
+}
+function ghGet() {
+  var d = ghDefault(), s = {};
+  try { s = JSON.parse(localStorage.getItem('dfGhCfg') || '{}'); } catch (e) {}
+  return { owner: s.owner || d.owner, repo: s.repo || d.repo, path: s.path || d.path, branch: s.branch || d.branch, token: s.token || '' };
+}
+function ghUtf8b64(buf) { var b = new Uint8Array(buf), s = '', i, CH = 0x8000; for (i = 0; i < b.length; i += CH) s += String.fromCharCode.apply(null, b.subarray(i, i + CH)); return btoa(s); }
+function ghApi(c, method, body) {
+  var u = 'https://api.github.com/repos/' + encodeURIComponent(c.owner) + '/' + encodeURIComponent(c.repo) + '/contents/' + c.path.split('/').map(encodeURIComponent).join('/');
+  if (method === 'GET') u += '?ref=' + encodeURIComponent(c.branch) + '&t=' + Date.now();
+  return fetch(u, { method: method, headers: { 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+}
+function ghMsg(el, html, col) { var m = document.getElementById(el || 'gh-msg'); if (m) { m.style.color = col || 'var(--text2)'; m.innerHTML = html; } }
+function ghCardHtml() {
+  var c = ghGet(), buildAttuale = (document.getElementById('app-build-tag') || {}).textContent || '';
+  var inp = 'style="width:100%;padding:7px;border:1px solid var(--border2);border-radius:6px;font-size:13px"';
+  return '<div class="card" id="imp-sez-aggiorna" style="max-width:500px;flex:1 1 460px"><div class="card-header"><span class="card-title">🔄 Aggiorna il PMS da file</span></div>' +
+    '<div class="modal-body"><div style="font-size:12.5px;color:var(--text3);margin-bottom:10px">Scegli qui il file nuovo che ti mando: il PMS lo pubblica da solo su GitHub. Non devi più aprire il sito GitHub. Dopo 1-2 minuti ricarica la pagina.</div>' +
+    '<div style="font-size:12.5px;margin-bottom:10px">Versione attuale: <strong>' + cassaEsc(buildAttuale.trim()) + '</strong></div>' +
+    '<div id="gh-setup" style="margin-bottom:12px">' + (c.token ? '<span style="font-size:12.5px;color:#15803d">✓ Chiave GitHub salvata su questo dispositivo.</span> <button class="btn btn-sm" onclick="ghMostraSetup(true)">Cambia</button>' : ghSetupHtml(c, inp)) + '</div>' +
+    '<label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px">1) Scegli il file nuovo (.html)</label><input type="file" id="gh-file" accept=".html,text/html" style="font-size:12.5px;margin-bottom:10px;width:100%">' +
+    '<button class="btn btn-primary" onclick="ghPubblica()">🚀 Pubblica la nuova versione</button><div id="gh-msg" style="font-size:12.5px;margin-top:10px;line-height:1.5"></div></div></div>';
+}
+function ghSetupHtml(c, inp) {
+  return '<div style="border:1px dashed var(--border2);border-radius:8px;padding:10px"><div style="font-size:12.5px;margin-bottom:8px"><strong>Solo la prima volta:</strong> serve una "chiave" GitHub (token).<br>' +
+    '1. Vai su github.com → tua foto → <em>Settings</em> → <em>Developer settings</em> → <em>Personal access tokens</em> → <em>Fine-grained tokens</em> → <em>Generate new token</em>.<br>' +
+    '2. Scegli <em>Only select repositories</em> e seleziona SOLO questo sito. In <em>Permissions → Repository permissions</em> metti <em>Contents: Read and write</em>.<br>3. Copia la chiave e incollala qui sotto.</div>' +
+    '<label style="font-size:11px;font-weight:700">Chiave (token)</label><input type="password" id="gh-token" placeholder="github_pat_…" ' + inp + '>' +
+    '<div style="display:flex;gap:6px;margin-top:6px"><div style="flex:1"><label style="font-size:11px;font-weight:700">Utente GitHub</label><input id="gh-owner" value="' + cassaEsc(c.owner) + '" ' + inp + '></div><div style="flex:1"><label style="font-size:11px;font-weight:700">Repository</label><input id="gh-repo" value="' + cassaEsc(c.repo) + '" ' + inp + '></div></div>' +
+    '<div style="margin-top:6px"><label style="font-size:11px;font-weight:700">Nome del file sul sito</label><input id="gh-path" value="' + cassaEsc(c.path) + '" ' + inp + '></div>' +
+    '<button class="btn btn-sm btn-primary" style="margin-top:8px" onclick="ghSalvaSetup()">💾 Salva</button></div>';
+}
+function ghMostraSetup() { var c = ghGet(); c.token = ''; document.getElementById('gh-setup').innerHTML = ghSetupHtml(c, 'style="width:100%;padding:7px;border:1px solid var(--border2);border-radius:6px;font-size:13px"'); }
+function ghSalvaSetup() {
+  var t = document.getElementById('gh-token').value.trim(), o = document.getElementById('gh-owner').value.trim(), r = document.getElementById('gh-repo').value.trim(), p = document.getElementById('gh-path').value.trim().replace(/^\/+/, '');
+  if (!t || !o || !r || !p) { showToast('Compila chiave, utente, repository e nome file'); return; }
+  localStorage.setItem('dfGhCfg', JSON.stringify({ owner: o, repo: r, path: p, branch: 'main', token: t }));
+  showToast('✓ Salvato'); var el = document.getElementById('imp-sez-aggiorna'); if (el) el.outerHTML = ghCardHtml();
+}
+async function ghPubblica() {
+  var c = ghGet(), f = (document.getElementById('gh-file') || {}).files && document.getElementById('gh-file').files[0];
+  if (!c.token) { ghMsg(null, '⚠ Prima salva la chiave GitHub (riquadro sopra).', '#a61e1e'); return; }
+  if (!f) { ghMsg(null, '⚠ Scegli prima il file nuovo.', '#a61e1e'); return; }
+  try {
+    ghMsg(null, '⏳ Controllo il file…');
+    var buf = await f.arrayBuffer(), txt = new TextDecoder('utf-8').decode(buf);
+    var tNew = (txt.match(/<title>([^<]*)<\/title>/i) || [])[1] || '', tOld = document.title;
+    if (!/<\/html>\s*$/i.test(txt) || !/DeskFlow/i.test(txt)) { ghMsg(null, '⚠ Questo file non sembra un PMS DeskFlow completo. Non pubblico.', '#a61e1e'); return; }
+    if (tNew.trim() !== tOld.trim()) { ghMsg(null, '⚠ Questo file è per un\'altra struttura ("' + cassaEsc(tNew) + '"), qui serve "' + cassaEsc(tOld) + '". Non pubblico.', '#a61e1e'); return; }
+    var bNew = (txt.match(/Build \d\d\/\d\d\/\d{4} · \d\d:\d\d/) || ['sconosciuta'])[0], bOld = ((document.getElementById('app-build-tag') || {}).textContent || '').trim();
+    if (!confirm('Pubblico questa versione?\n\nAttuale: ' + bOld + '\nNuova: ' + bNew + '\n\nIl sito si aggiorna in 1-2 minuti.')) { ghMsg(null, 'Annullato.'); return; }
+    ghMsg(null, '⏳ Controllo il file attuale su GitHub…');
+    var r1 = await ghApi(c, 'GET'), sha;
+    if (r1.status === 401 || r1.status === 403) throw new Error('La chiave non è valida o non ha il permesso "Contents: Read and write" su questo sito.');
+    if (r1.status === 404) { if (!confirm('Il file "' + c.path + '" non esiste ancora su GitHub. Lo creo?')) { ghMsg(null, 'Annullato.'); return; } }
+    else if (!r1.ok) throw new Error('GitHub ha risposto ' + r1.status);
+    else sha = (await r1.json()).sha;
+    ghMsg(null, '⏳ Invio a GitHub…');
+    var body = { message: 'Aggiornamento PMS ' + bNew, content: ghUtf8b64(buf), branch: c.branch }; if (sha) body.sha = sha;
+    var r2 = await ghApi(c, 'PUT', body);
+    if (!r2.ok) { var e = {}; try { e = await r2.json(); } catch (x) {} throw new Error((e.message || ('GitHub ha risposto ' + r2.status))); }
+    ghMsg(null, '✅ <strong>Pubblicato!</strong> Versione ' + cassaEsc(bNew) + '. Tra 1-2 minuti chiudi e riapri la pagina (o premi Ctrl+F5) per vedere la novità.', '#15803d');
+    document.getElementById('gh-file').value = '';
+  } catch (err) { console.error(err); ghMsg(null, '⚠ Non riuscito: ' + cassaEsc(err.message || String(err)), '#a61e1e'); }
 }
 
 function swGalleryRowHTML() {
@@ -32581,6 +32755,8 @@ function renderImpostazioni() {
           </div>
         </div>
       </div>
+
+      ${ghCardHtml()}
 
       <div class="card" id="imp-sez-18" style="max-width:500px;flex:1 1 460px">
         <div class="card-header"><span class="card-title">Sincronizzazione multi-PC (Supabase)</span></div>
