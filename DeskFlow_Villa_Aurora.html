@@ -346,7 +346,7 @@ tr:hover td{background:var(--surface2)}
       <h1>DeskFlow</h1>
       <span id="prop-name">La mia struttura</span>
       <span id="utente-corrente-badge" style="display:none;font-size:10.5px;font-weight:700;color:var(--accent);margin-top:2px"></span>
-      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 16/12/2026 · 14:30</span>
+      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 17/12/2026 · 20:30</span>
     </div>
     <button id="btn-refresh-globale" onclick="refreshDatiCorrenti()" title="Aggiorna tutti i dati senza cambiare pagina" style="width:calc(100% - 24px);margin:0 12px 8px;background:var(--accent);color:#fff;border:none;border-radius:8px;padding:9px 12px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
       <span id="btn-refresh-icon">🔄</span> Aggiorna dati
@@ -14817,7 +14817,7 @@ function renderDashboard() {
         (tod!==today() ? '<button class="btn btn-sm" onclick="cambiaDataDashboard(today())">Torna a oggi</button>' : '') +
       '</div></div>' +
       '<div style="display:flex;gap:8px;align-items:flex-start">' +
-      '<button class="btn" onclick="forzaAggiornamentoApp()" title="Ricarica la pagina scaricando l\'ultima versione del programma da GitHub, ignorando la copia salvata dal browser — la stessa cosa che fa Ctrl+Shift+R">🔄 Aggiorna app</button>' +
+      '<button class="btn" onclick="aggiornaAppApri()" title="Carica il file nuovo e aggiorna il PMS, oppure ricarica l\'ultima versione da GitHub">🔄 Aggiorna app</button>' +
       '<button class="btn btn-primary" onclick="openNuovaPrenotazione()">+ Nuova prenotazione</button>' +
       '</div></div>' +
       '<div class="page-content">' +
@@ -25925,6 +25925,69 @@ function stampaScheda(guestId) {
 // pagina Report, spostato come primo tab per non perdere nulla.
 // ══════════════════════════════════════════════════════════════════════════
 var repTab = 'panoramica';
+// ═══ REPORT › STATISTICHE: occupazione, ADR, RevPAR, confronto anno scorso, canali ═══
+var repStatAnno = 0;
+function repStatCambia(d) { repStatAnno = (repStatAnno || parseInt(today().slice(0, 4))) + d; renderReport(); }
+function rsNotti(b, da, a) { // notti della prenotazione tra da (incluso) e a (escluso)
+  var s = b.checkin > da ? b.checkin : da, e = b.checkout < a ? b.checkout : a; if (e <= s) return 0;
+  return Math.round((parseLD(e) - parseLD(s)) / 86400000);
+}
+function rsCalcolaAnno(anno, stanze) {
+  var bks = (DB.get('bookings') || []).filter(function(b) { return b && b.status !== 'cancellata' && !b.escludiConteggi && b.checkin && b.checkout; });
+  var mesi = [], oggi = today();
+  for (var i = 1; i <= 12; i++) {
+    var m = anno + '-' + ('0' + i).slice(-2), nG = new Date(anno, i, 0).getDate(), da = m + '-01', a = i === 12 ? (anno + 1) + '-01-01' : anno + '-' + ('0' + (i + 1)).slice(-2) + '-01';
+    var notti = 0, inc = 0;
+    bks.forEach(function(b) { var n = rsNotti(b, da, a); if (!n) return; var nn = Math.max(1, Math.round((parseLD(b.checkout) - parseLD(b.checkin)) / 86400000)); notti += n; inc += (parseFloat(b.totalPrice) || 0) * n / nn; });
+    var disp = stanze * nG, futuro = da > oggi, parz = !futuro && a > oggi;
+    mesi.push({ m: m, notti: notti, inc: inc, disp: disp, occ: disp ? notti / disp * 100 : 0, adr: notti ? inc / notti : 0, revpar: disp ? inc / disp : 0, futuro: futuro, parz: parz });
+  }
+  return mesi;
+}
+function repRenderStatistiche(body) {
+  var anno = repStatAnno || parseInt(today().slice(0, 4)), stanze = getRooms().filter(function(r) { return r.status === 'disponibile'; }).length || 1;
+  var cur = rsCalcolaAnno(anno, stanze), prev = rsCalcolaAnno(anno - 1, stanze), oggi = today(), comm = (cassaGet().comm || {});
+  var f0 = function(n) { return n ? Math.round(n).toLocaleString('it-IT') : '—'; }, f1 = function(n) { return n ? n.toLocaleString('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—'; };
+  var cons = cur.filter(function(x) { return !x.futuro; }), sum = function(arr, k) { return arr.reduce(function(a, x) { return a + x[k]; }, 0); };
+  // consuntivo fino a ieri per le card
+  var cut = anno < parseInt(oggi.slice(0, 4)) ? (anno + 1) + '-01-01' : (anno > parseInt(oggi.slice(0, 4)) ? anno + '-01-01' : oggi);
+  var bks = (DB.get('bookings') || []).filter(function(b) { return b && b.status !== 'cancellata' && !b.escludiConteggi && b.checkin && b.checkout; });
+  var nC = 0, iC = 0; bks.forEach(function(b) { var n = rsNotti(b, anno + '-01-01', cut); if (!n) return; var nn = Math.max(1, Math.round((parseLD(b.checkout) - parseLD(b.checkin)) / 86400000)); nC += n; iC += (parseFloat(b.totalPrice) || 0) * n / nn; });
+  var gC = Math.max(0, Math.round((parseLD(cut) - parseLD(anno + '-01-01')) / 86400000)), dC = gC * stanze;
+  var card = function(t, v, sub, col) { return '<div style="flex:1 1 150px;background:var(--surface);border:1px solid var(--border2);border-radius:10px;border-top:4px solid ' + col + ';padding:12px 14px"><div style="font-size:11px;color:var(--text3)">' + t + '</div><div style="font-size:20px;font-weight:800;margin-top:2px">' + v + '</div>' + (sub ? '<div style="font-size:11px;color:var(--text3);margin-top:2px">' + sub + '</div>' : '') + '</div>'; };
+  var delta = function(a, b) { if (!b) return ''; var d = (a - b) / b * 100; return '<span style="font-size:10.5px;color:' + (d >= 0 ? '#1b6b34' : '#a61e1e') + '">' + (d >= 0 ? '▲' : '▼') + Math.abs(Math.round(d)) + '%</span>'; };
+  var righe = cur.map(function(x, i) {
+    var p = prev[i], st = x.futuro ? 'color:var(--text3);' : '';
+    return '<tr style="border-top:1px solid var(--border);' + st + '"><td style="padding:5px 8px;font-weight:600">' + CP_MESI[i] + (x.futuro ? ' <span style="font-size:10px">(sul libro)</span>' : (x.parz ? ' <span style="font-size:10px">(in corso)</span>' : '')) + '</td>' +
+      '<td style="text-align:right;padding:5px 8px">' + (x.notti || '—') + '</td><td style="text-align:right;padding:5px 8px;font-weight:700">' + f0(x.occ) + (x.notti ? '%' : '') + '</td><td style="text-align:right;padding:5px 8px">' + f0(x.adr) + (x.adr ? ' €' : '') + '</td><td style="text-align:right;padding:5px 8px">' + f1(x.revpar) + (x.revpar ? ' €' : '') + '</td>' +
+      '<td style="text-align:right;padding:5px 8px;font-weight:700">' + f0(x.inc) + (x.inc ? ' €' : '') + '</td><td style="text-align:right;padding:5px 8px;color:var(--text3)">' + f0(p.inc) + (p.inc ? ' €' : '') + ' ' + delta(x.inc, p.inc) + '</td><td style="text-align:right;padding:5px 8px;color:var(--text3)">' + f0(p.occ) + (p.notti ? '%' : '') + '</td></tr>';
+  }).join('');
+  // canali
+  var canali = {};
+  bks.forEach(function(b) {
+    if (b.checkin.slice(0, 4) !== String(anno)) return;
+    var k = b.source || 'Diretta / altro', c = canali[k] = canali[k] || { n: 0, notti: 0, inc: 0, lead: 0, nl: 0 };
+    var notti = Math.max(1, Math.round((parseLD(b.checkout) - parseLD(b.checkin)) / 86400000)); c.n++; c.notti += notti; c.inc += parseFloat(b.totalPrice) || 0;
+    if (b.createdAt) { var l = Math.round((parseLD(b.checkin) - parseLD(b.createdAt.slice(0, 10))) / 86400000); if (l >= 0 && l < 700) { c.lead += l; c.nl++; } }
+  });
+  var chiavi = Object.keys(canali).sort(function(a, b) { return canali[b].inc - canali[a].inc; }), tot = { n: 0, notti: 0, inc: 0, com: 0 };
+  var rc = chiavi.map(function(k) {
+    var c = canali[k], pct = parseFloat(comm[k]) || 0, com = c.inc * pct / 100, net = c.inc - com; tot.n += c.n; tot.notti += c.notti; tot.inc += c.inc; tot.com += com;
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 8px;font-weight:600">' + cassaEsc(k) + '</td><td style="text-align:right;padding:5px 8px">' + c.n + '</td><td style="text-align:right;padding:5px 8px">' + c.notti + '</td><td style="text-align:right;padding:5px 8px">' + (c.n ? (c.notti / c.n).toFixed(1).replace('.', ',') : '—') + '</td><td style="text-align:right;padding:5px 8px">' + f0(c.inc) + ' €</td><td style="text-align:right;padding:5px 8px;color:#a61e1e">' + (pct ? '−' + f0(com) + ' € (' + pct + '%)' : '—') + '</td><td style="text-align:right;padding:5px 8px;font-weight:700">' + f0(net) + ' €</td><td style="text-align:right;padding:5px 8px">' + f0(c.notti ? net / c.notti : 0) + ' €</td><td style="text-align:right;padding:5px 8px;color:var(--text3)">' + (c.nl ? Math.round(c.lead / c.nl) + ' gg' : '—') + '</td></tr>';
+  }).join('');
+  var yb = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><button class="btn btn-sm" onclick="repStatCambia(-1)">◀</button><div style="font-weight:800;font-size:18px;min-width:70px;text-align:center">' + anno + '</div><button class="btn btn-sm" onclick="repStatCambia(1)">▶</button><span style="font-size:12px;color:var(--text3)">Camere vendibili: ' + stanze + '</span></div>';
+  body.innerHTML = yb + '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">' +
+    card('Occupazione', dC ? f0(nC / dC * 100) + '%' : '—', nC + ' notti su ' + dC + ' disponibili' + (cut === oggi ? ' (fino a ieri)' : ''), '#1a73e8') +
+    card('ADR · prezzo medio a notte', nC ? f0(iC / nC) + ' €' : '—', 'incasso ÷ notti vendute', '#8b5cf6') +
+    card('RevPAR · incasso per notte disponibile', dC ? f1(iC / dC) + ' €' : '—', 'ADR × occupazione', '#16a34a') +
+    card('Incasso soggiorni ' + (cut === oggi ? 'finora' : 'anno'), f0(iC) + ' €', 'senza tassa di soggiorno', '#f59e0b') +
+    card('Incasso totale (con il già prenotato)', f0(sum(cur, 'inc')) + ' €', 'anno scorso: ' + f0(sum(prev, 'inc')) + ' € ' + delta(sum(cur, 'inc'), sum(prev, 'inc')), '#ef4444') + '</div>' +
+    '<div class="card" style="margin-bottom:16px"><div class="card-header"><span class="card-title">📅 Mese per mese, con confronto anno scorso</span></div><div class="modal-body" style="overflow-x:auto"><table style="border-collapse:collapse;font-size:13px;width:100%"><tr style="color:var(--text3);text-align:right"><th style="text-align:left;padding:5px 8px">Mese</th><th style="padding:5px 8px">Notti vendute</th><th style="padding:5px 8px">Occupazione</th><th style="padding:5px 8px">ADR</th><th style="padding:5px 8px">RevPAR</th><th style="padding:5px 8px">Incasso</th><th style="padding:5px 8px">Incasso ' + (anno - 1) + '</th><th style="padding:5px 8px">Occ. ' + (anno - 1) + '</th></tr>' + righe + '<tr style="border-top:2px solid var(--border2);font-weight:800"><td style="padding:6px 8px">Totale</td><td style="text-align:right;padding:6px 8px">' + sum(cur, 'notti') + '</td><td></td><td></td><td></td><td style="text-align:right;padding:6px 8px">' + f0(sum(cur, 'inc')) + ' €</td><td style="text-align:right;padding:6px 8px;color:var(--text3)">' + f0(sum(prev, 'inc')) + ' €</td><td></td></tr></table><div style="font-size:11.5px;color:var(--text3);margin-top:8px">I mesi "sul libro" sono solo ciò che è già prenotato: l\'occupazione crescerà con nuove prenotazioni. Freccia verde/rossa = rispetto allo stesso mese dell\'anno scorso.</div></div></div>' +
+    '<div class="card"><div class="card-header"><span class="card-title">🧭 Quanto rende ogni canale (prenotazioni con arrivo nel ' + anno + ')</span></div><div class="modal-body" style="overflow-x:auto">' + (chiavi.length ? '<table style="border-collapse:collapse;font-size:13px;width:100%"><tr style="color:var(--text3);text-align:right"><th style="text-align:left;padding:5px 8px">Canale</th><th style="padding:5px 8px">Prenotazioni</th><th style="padding:5px 8px">Notti</th><th style="padding:5px 8px">Notti medie</th><th style="padding:5px 8px">Incasso lordo</th><th style="padding:5px 8px">Commissione</th><th style="padding:5px 8px">Netto</th><th style="padding:5px 8px">Netto a notte</th><th style="padding:5px 8px">Anticipo medio</th></tr>' + rc +
+      '<tr style="border-top:2px solid var(--border2);font-weight:800"><td style="padding:6px 8px">Totale</td><td style="text-align:right;padding:6px 8px">' + tot.n + '</td><td style="text-align:right;padding:6px 8px">' + tot.notti + '</td><td></td><td style="text-align:right;padding:6px 8px">' + f0(tot.inc) + ' €</td><td style="text-align:right;padding:6px 8px;color:#a61e1e">−' + f0(tot.com) + ' €</td><td style="text-align:right;padding:6px 8px">' + f0(tot.inc - tot.com) + ' €</td><td style="text-align:right;padding:6px 8px">' + f0(tot.notti ? (tot.inc - tot.com) / tot.notti : 0) + ' €</td><td></td></tr></table>' : '<div style="color:var(--text3);font-size:13px">Nessuna prenotazione con arrivo nel ' + anno + '.</div>') +
+    '<div style="font-size:11.5px;color:var(--text3);margin-top:8px">Le commissioni sono quelle scritte in Previsione di cassa (% per canale). "Netto a notte" ti dice quanto ti resta davvero da ogni canale: confrontalo con il prezzo minimo del Piano spese. L\'anticipo medio usa la data in cui la prenotazione è stata inserita: per prenotazioni importate può essere impreciso.</div></div></div>';
+}
+
 function repSwitchTab(tab){ repTab = tab; renderReport(); }
 
 function renderReport() {
@@ -25933,7 +25996,8 @@ function renderReport() {
     ['produzione','Produzione Giornaliera'],
     ['revenue','Revenue'],
     ['nazionalita','Report Nazionalità'],
-    ['pickup','📈 Pickup']
+    ['pickup','📈 Pickup'],
+    ['statistiche','📊 Statistiche']
   ];
   var tabBar = '<div style="display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:16px;flex-wrap:wrap">' +
     tabs.map(function(t){
@@ -25952,6 +26016,7 @@ function renderReport() {
   else if (repTab==='revenue') repRenderRevenue(body);
   else if (repTab==='nazionalita') repRenderNazionalita(body);
   else if (repTab==='pickup') repRenderPickup(body);
+  else if (repTab==='statistiche') repRenderStatistiche(body);
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -27404,6 +27469,119 @@ function spComprimi(file) {
     img.src = url;
   });
 }
+// ── Lettura automatica della bolletta: estrae testo dal PDF (o dalla foto con OCR) e compila i campi ──
+var SP_FORNITORI = [
+  [/enel\s*energia|\benel\b/i, 'Enel Energia', 'Luce'], [/\beni\s*plenitude|plenitude/i, 'Eni Plenitude', ''], [/edison/i, 'Edison', ''], [/\ba2a\b/i, 'A2A Energia', ''],
+  [/acquedotto\s*pugliese|\baqp\b/i, 'Acquedotto Pugliese', 'Acqua'], [/sorgenia/i, 'Sorgenia', ''], [/\bhera\b/i, 'Hera Comm', ''], [/\biren\b/i, 'Iren', ''], [/\bacea\b/i, 'Acea', ''],
+  [/e\.?on\b/i, 'E.ON', ''], [/octopus/i, 'Octopus Energy', ''], [/engie/i, 'Engie', ''], [/\bsorgenia\b/i, 'Sorgenia', ''],
+  [/\btim\b|telecom\s*italia/i, 'TIM', 'Internet e telefono'], [/vodafone/i, 'Vodafone', 'Internet e telefono'], [/fastweb/i, 'Fastweb', 'Internet e telefono'], [/wind\s*tre|windtre/i, 'WindTre', 'Internet e telefono'],
+  [/iliad/i, 'Iliad', 'Internet e telefono'], [/poste\s*italiane/i, 'Poste Italiane', ''], [/agenzia\s*delle\s*entrate/i, 'Agenzia delle Entrate', '']
+];
+var SP_MESI = { gennaio: 1, febbraio: 2, marzo: 3, aprile: 4, maggio: 5, giugno: 6, luglio: 7, agosto: 8, settembre: 9, ottobre: 10, novembre: 11, dicembre: 12 };
+function spNumIt(s) { var t = String(s).replace(/[^\d.,]/g, ''); if (!t) return 0; if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); return parseFloat(t) || 0; }
+function spDataIt(s) {
+  var m = s.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/);
+  if (m) { var yy = m[3].length === 2 ? '20' + m[3] : m[3]; return yy + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2); }
+  m = s.match(/(\d{1,2})\s+(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\s+(\d{4})/i);
+  if (m) return m[3] + '-' + ('0' + SP_MESI[m[2].toLowerCase()]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  return '';
+}
+function spParseBolletta(testo) {
+  var t = String(testo || '').replace(/ /g, ' ').replace(/[ \t]+/g, ' '), r = {}, m, i;
+  for (i = 0; i < SP_FORNITORI.length; i++) if (SP_FORNITORI[i][0].test(t)) { r.fornitore = SP_FORNITORI[i][1]; if (SP_FORNITORI[i][2]) r.cat = SP_FORNITORI[i][2]; break; }
+  // categoria dal contenuto
+  var pod = t.match(/\bPOD\b[^A-Z0-9]{0,12}(IT\s?\d{3}\s?E\s?\d{8})/i) || t.match(/\b(IT\d{3}E\d{8})\b/i);
+  var pdr = t.match(/\bPDR\b[^\d]{0,12}(\d{14})/i);
+  if (pod) { r.rif = 'POD ' + pod[1].replace(/\s/g, ''); r.cat = 'Luce'; }
+  else if (pdr) { r.rif = 'PDR ' + pdr[1]; r.cat = 'Gas'; }
+  else if (!r.cat) { if (/energia elettrica|kwh/i.test(t)) r.cat = 'Luce'; else if (/\bgas\b|\bsmc\b|metri cubi/i.test(t)) r.cat = 'Gas'; else if (/servizio idrico|acqua|\bmc\b/i.test(t)) r.cat = 'Acqua'; else if (/internet|fibra|linea/i.test(t)) r.cat = 'Internet e telefono'; }
+  // importo: si raccolgono TUTTI i candidati vicino alle parole chiave e si scartano quelli impossibili (es. 1.000.000,00 dalle righe del bollettino postale)
+  var NUM = '(\\d{1,3}(?:\\.\\d{3})*,\\d{2}|\\d+,\\d{2})';
+  var plaus = function(n) { return n >= 0.5 && n <= 30000 && n !== 1000000; };
+  var kw = ['quanto\\s+pago\\s+per\\s+questa\\s+bolletta\\??', 'totale\\s+da\\s+pagare', 'importo\\s+da\\s+pagare', 'totale\\s+bolletta', 'totale\\s+fattura', 'totale\\s+documento', 'importo\\s+totale', 'totale\\s+importo', 'da\\s+pagare'];
+  for (i = 0; i < kw.length && !r.importo && !r.pagopa; i++) {
+    var reA = new RegExp(kw[i] + '[^\\d]{0,40}?' + NUM, 'gi'), mm;
+    while ((mm = reA.exec(t)) && !r.importo) { var n1 = spNumIt(mm[1]); if (plaus(n1)) r.importo = n1; }
+    if (!r.importo) { var reB = new RegExp(NUM + '\\s*(?:€|euro|eur)?\\s*' + kw[i], 'gi'); while ((mm = reB.exec(t)) && !r.importo) { var n2 = spNumIt(mm[1]); if (plaus(n2)) r.importo = n2; } }
+  }
+  // scadenza: prima le formule tipiche della bolletta ("Quando scade? 24/06/2026", "entro il 24/06/2026"), poi il resto escludendo scadenze di offerta/contratto
+  var DTS = '(\\d{1,2}[\\/.\\-]\\d{1,2}[\\/.\\-](?:\\d{4}|\\d{2})|\\d{1,2}\\s+[a-zA-Z]+\\s+\\d{4})';
+  m = t.match(new RegExp('quando\\s+scade\\??\\s*' + DTS, 'i')) || t.match(new RegExp('(?:da\\s+pagare\\s+entro(?:\\s+il)?|pagare\\s+entro(?:\\s+il)?|entro\\s+il)\\s*' + DTS, 'i')) || t.match(new RegExp('scadenza\\s*(?:pagamento|bolletta|fattura)?\\s*[:\\-]?\\s*' + DTS, 'i'));
+  if (m) r.scadenza = spDataIt(m[1]);
+  // numero fattura / bolletta
+  m = t.match(/(?:fattura|bolletta)\s*(?:n\.?|nr\.?|numero|n°)\s*[:.]?\s*([A-Z0-9][A-Z0-9\/\-]{5,24})/i) || t.match(/numero\s+(?:fattura|bolletta|documento)\s*[:.]?\s*([A-Z0-9][A-Z0-9\/\-]{5,24})/i);
+  if (!m) m = t.match(/fattura\s+elettronica\s+n\.?\s*[:.]?\s*(\d{5,20})/i);
+  if (m) r.fattura = m[1];
+  // avviso di pagamento PagoPA (Comuni, enti, tributi): codice avviso a 18 cifre scritto a gruppi
+  m = t.match(/\b(\d{4}\s\d{4}\s\d{4}\s\d{4}\s\d{2})\b/) || t.match(/codice\s+avviso[^\d]{0,15}((?:\d[ ]?){18})/i);
+  if (m) { r.avviso = m[1].replace(/\s/g, ''); r.pagopa = true; }
+  if (/avviso\s+di\s+pagamento|pagopa/i.test(t)) r.pagopa = true;
+  if (r.pagopa) {
+    var en = t.match(/Ente\s+Creditore\s+(.+?)\s+(?:Euro|Oggetto|Codice)/i);
+    if (en && !r.fornitore) r.fornitore = en[1].replace(/\s+/g, ' ').trim().toLowerCase().replace(/(^|\s)([a-zà-ù])/g, function(x) { return x.toUpperCase(); }).replace(/\b(Di|Del|Della|Dei)\b/g, function(x) { return x.toLowerCase(); });
+    var og = t.match(/Oggetto\s+del\s+pagamento\s+([\s\S]+?)(?=\s+[A-Z]{1,3}\d?[A-Z]{0,3}\s+\d{4}\s\d{4}|\s+\d{4}\s\d{4}\s\d{4}|\s+Cod(?:ice|\.)\s*CBILL|\s+Codice\s+Avviso|$)/i);
+    if (og) r.oggetto = og[1].replace(/\s+/g, ' ').trim();
+    if (!r.importo) { var reE = /(?:Euro\s+(\d{1,3}(?:\.\d{3})*,\d{2})|(\d{1,3}(?:\.\d{3})*,\d{2})\s+Euro)/gi, me; while ((me = reE.exec(t)) && !r.importo) { var ne = spNumIt(me[1] || me[2]); if (plaus(ne)) r.importo = ne; } }
+    if (!r.cat) r.cat = /\b(imu|tari|tasi|tributi|tassa)\b/i.test(t) ? 'Tasse e imposte (IMU, TARI)' : (/comune/i.test(t) ? 'Pratiche e diritti comunali' : 'Altro');
+  }
+  m = t.match(/codice\s+cliente[^\dA-Z]{0,10}([A-Z0-9]{5,15})/i); if (m && !r.rif) r.rif = 'Cliente ' + m[1];
+  // periodo: tra tutte le coppie di date "dal … al …" si sceglie quella che sembra il periodo fatturato (20-200 giorni), preferendo quelle vicino a "fatturazione / periodo / competenza"
+  var DT = '(\\d{1,2}[\\/.\\-]\\d{1,2}[\\/.\\-](?:\\d{4}|\\d{2}))', cand = [], rp = new RegExp('(?:dal|da)\\s+' + DT + '\\s+(?:al|a|-|–)\\s+' + DT, 'gi'), mp;
+  while ((mp = rp.exec(t))) {
+    var d1 = spDataIt(mp[1]), d2 = spDataIt(mp[2]); if (!d1 || !d2) continue;
+    var gg = Math.round((new Date(d2) - new Date(d1)) / 86400000), pre = t.slice(Math.max(0, mp.index - 70), mp.index);
+    if (gg >= 20 && gg <= 200) cand.push({ d1: d1, d2: d2, buono: /fatturazione|periodo|competenza|bolletta/i.test(pre) ? 1 : 0 });
+  }
+  var MM = { gen: 1, feb: 2, mar: 3, apr: 4, mag: 5, giu: 6, lug: 7, ago: 8, set: 9, ott: 10, nov: 11, dic: 12 }, mr = t.match(/periodo\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})\s*[-–]\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{4})/i);
+  if (mr && MM[mr[1].toLowerCase()] && MM[mr[3].toLowerCase()]) { var m1 = MM[mr[1].toLowerCase()], m2 = MM[mr[3].toLowerCase()], ult = new Date(+mr[4], m2, 0).getDate(); r.periodo = '01/' + ('0' + m1).slice(-2) + '/' + mr[2] + ' – ' + ult + '/' + ('0' + m2).slice(-2) + '/' + mr[4]; }
+  else if (cand.length) { cand.forEach(function(c) { c.gg = Math.round((new Date(c.d2) - new Date(c.d1)) / 86400000); }); cand.sort(function(a, b) { return (b.gg - a.gg) || (b.buono - a.buono); }); r.periodo = fmtDataPlain(cand[0].d1) + ' – ' + fmtDataPlain(cand[0].d2); }
+  return r;
+}
+var _pdfjsLoad = null;
+function spCaricaPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve();
+  if (_pdfjsLoad) return _pdfjsLoad;
+  _pdfjsLoad = new Promise(function(ok, ko) {
+    var s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = function() { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(); };
+    s.onerror = function() { ko(new Error('libreria PDF non raggiungibile')); }; document.head.appendChild(s);
+  });
+  return _pdfjsLoad;
+}
+async function spTestoDaFile(file, isPdf) {
+  if (isPdf) {
+    await spCaricaPdfJs();
+    var doc = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, out = '';
+    for (var p = 1; p <= Math.min(doc.numPages, 6); p++) { var pg = await doc.getPage(p), c = await pg.getTextContent(); out += c.items.map(function(x) { return x.str; }).join(' ') + '\n'; }
+    if (out.replace(/\s/g, '').length > 80) return out;
+    // PDF scansione (solo immagine): OCR sulla prima pagina
+    var pg1 = await doc.getPage(1), vp = pg1.getViewport({ scale: 2 }), cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+    await pg1.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    await caricaTesseract(); var r0 = await window.Tesseract.recognize(cv, 'ita'); return r0.data.text;
+  }
+  await caricaTesseract(); var r = await window.Tesseract.recognize(file, 'ita'); return r.data.text;
+}
+function spSet(id, val, force) { var el = document.getElementById(id); if (!el || val === undefined || val === '' || val === 0) return false; if (el.value && !force) return false; el.value = val; return true; }
+function spCopiaTesto() { var t = window._spTesto || ''; try { navigator.clipboard.writeText(t).then(function() { showToast('Testo copiato: incollalo nella chat'); }); } catch (e) { showToast('Copia non riuscita'); } }
+async function spLeggiBolletta(file, isPdf) {
+  var box = document.getElementById('sp-letto'); if (box) box.innerHTML = '<span style="font-size:12.5px">🔍 Leggo la bolletta per compilare i campi… (' + (isPdf ? 'qualche secondo' : 'una foto può richiedere fino a 30 secondi') + ')</span>';
+  try {
+    var testo = await spTestoDaFile(file, isPdf); window._spTesto = testo; var r = spParseBolletta(testo), fatti = [], mancaScad = false;
+    if (r.cat && /^(Luce|Gas|Acqua|Internet e telefono)$/.test(r.cat)) document.getElementById('sp-tipo').value = 'bolletta'; else if (r.pagopa) document.getElementById('sp-tipo').value = 'bollettino';
+    if (spSet('sp-forn', r.fornitore)) fatti.push('fornitore');
+    if (spSet('sp-cat', r.cat)) fatti.push('categoria');
+    if (spSet('sp-imp', r.importo ? String(r.importo.toFixed(2)) : '')) fatti.push('importo');
+    if (r.scadenza) { document.getElementById('sp-stato').value = 'dapagare'; document.getElementById('sp-data').value = r.scadenza; spStatoCambia(); fatti.push('scadenza'); }
+    if (spSet('sp-fatt', r.fattura)) fatti.push('n. fattura');
+    if (spSet('sp-rif', (r.rif && r.avviso) ? (r.rif + ' · Avviso ' + r.avviso) : (r.avviso || r.rif))) fatti.push('riferimento');
+    if (r.pagopa && !r.scadenza) { document.getElementById('sp-stato').value = 'dapagare'; spStatoCambia(); mancaScad = true; }
+    if (spSet('sp-desc', (r.oggetto && !(r.cat && /^(Luce|Gas|Acqua|Internet e telefono)$/.test(r.cat))) ? r.oggetto.charAt(0) + r.oggetto.slice(1).toLowerCase() : (r.cat ? 'Bolletta ' + r.cat.toLowerCase() : 'Bolletta') + (r.periodo ? ' ' + r.periodo : ''))) fatti.push('descrizione');
+    spTipoCambia();
+    if (box) box.innerHTML = fatti.length ? '<div style="font-size:12.5px;background:#ecfdf3;border:1px solid #86efac;border-radius:6px;padding:7px 9px">✅ Ho compilato: <strong>' + fatti.join(', ') + '</strong>.<br><span style="color:var(--text3)">Controlla bene i dati (soprattutto importo e scadenza) e premi <strong>Aggiungi spesa</strong>. <a href="#" onclick="spCopiaTesto();return false">📋 Copia il testo letto</a> (utile se qualcosa è sbagliato). Se è già stata pagata, cambia lo stato in "Già pagata".</span>' + (mancaScad ? '<br><strong style="color:#b45309">⚠ La scadenza non è scritta nel documento: inseriscila tu nel campo Scadenza.</strong>' : '') + '</div>'
+      : '<div style="font-size:12.5px;background:#fff7e6;border:1px solid #fcd34d;border-radius:6px;padding:7px 9px">⚠ Non sono riuscito a riconoscere i dati di questa bolletta: compila i campi a mano.</div>';
+  } catch (err) { console.error(err); if (box) box.innerHTML = '<div style="font-size:12.5px;background:#fff7e6;border:1px solid #fcd34d;border-radius:6px;padding:7px 9px">⚠ Lettura automatica non riuscita (' + cassaEsc(err.message || '') + '). Compila i campi a mano.</div>'; }
+}
+
 async function spCaricaFile(inp) {
   var f = inp.files && inp.files[0]; if (!f) return;
   if (!supabaseClient) { showToast('Supabase non collegato: impossibile caricare il file'); inp.value = ''; return; }
@@ -27425,6 +27603,7 @@ async function spCaricaFile(inp) {
     alert('⚠ Caricamento del file non riuscito.\n\n' + ((err && err.message) || JSON.stringify(err)));
   }
   spUploadInCorso = false; inp.value = ''; spAggiornaBox();
+  if (spAllegato && !spEdit) spLeggiBolletta(f, pdf);
 }
 function spTipoCambia() {
   var t = document.getElementById('sp-tipo').value, cat = document.getElementById('sp-cat'), rif = document.getElementById('sp-rif');
@@ -27461,8 +27640,126 @@ function spScadenzeHtml() {
     }).join('') + '</tbody></table></div></div>';
 }
 
+// ═══ PIANO SPESE DELL'ANNO + PREZZI MINIMI PER PERIODO ═══
+var spVista = 'registro';
+function spVai(v) { spVista = v; spEdit = null; renderSpese(); }
+function spAumento() { var c = cassaGet(); var a = c.piano && c.piano.aum; return (a === undefined || a === null || a === '') ? 3 : (parseFloat(a) || 0); }
+function spPianoImp(k, v) { var c = cassaGet(); if (!c.piano) c.piano = {}; c.piano[k] = v; cassaSalva(c); renderSpese(); }
+function spMesiAnno(anno) { var o = []; for (var i = 1; i <= 12; i++) o.push(anno + '-' + ('0' + i).slice(-2)); return o; }
+// certe = spese già registrate/ricorrenti dell'anno; stima = spese una-tantum dell'anno prima (+aumento%) non ancora registrate nello stesso mese e categoria
+function spPianoDati(anno) {
+  var aum = spAumento(), mesi = spMesiAnno(anno), cert = {}, certOne = {}, prevOne = {}, stima = {}, cats = {};
+  var add = function(obj, c, m, x) { if (!obj[c]) obj[c] = {}; obj[c][m] = (obj[c][m] || 0) + x; };
+  speseOccorrenze(anno + '-01-01', anno + '-12-31').forEach(function(o) { var c = o.v.cat || 'Altro', m = o.data.slice(0, 7); add(cert, c, m, o.importo); if (!o.v.rip) add(certOne, c, m, o.importo); cats[c] = 1; });
+  speseOccorrenze((anno - 1) + '-01-01', (anno - 1) + '-12-31').forEach(function(o) { if (o.v.rip) return; var c = o.v.cat || 'Altro', m = anno + o.data.slice(4, 7); add(prevOne, c, m, o.importo); cats[c] = 1; });
+  Object.keys(prevOne).forEach(function(c) { Object.keys(prevOne[c]).forEach(function(m) { var s = prevOne[c][m] * (1 + aum / 100) - ((certOne[c] || {})[m] || 0); if (s > 0.5) add(stima, c, m, s); }); });
+  var tc = {}, ts = {}; mesi.forEach(function(m) { tc[m] = 0; ts[m] = 0; });
+  Object.keys(cert).forEach(function(c) { mesi.forEach(function(m) { tc[m] += (cert[c] || {})[m] || 0; }); });
+  Object.keys(stima).forEach(function(c) { mesi.forEach(function(m) { ts[m] += (stima[c] || {})[m] || 0; }); });
+  var lista = Object.keys(cats).sort(function(a, b) { var sa = 0, sb = 0; mesi.forEach(function(m) { sa += ((cert[a] || {})[m] || 0) + ((stima[a] || {})[m] || 0); sb += ((cert[b] || {})[m] || 0) + ((stima[b] || {})[m] || 0); }); return sb - sa; });
+  return { anno: anno, mesi: mesi, cats: lista, cert: cert, stima: stima, tc: tc, ts: ts, aum: aum };
+}
+var _spStimeCache = {};
+function spStimeMese(m) { var a = parseInt(m.slice(0, 4)); if (!_spStimeCache[a] || _spStimeCache[a].t !== Date.now() >> 10) _spStimeCache[a] = { t: Date.now() >> 10, d: spPianoDati(a) }; return _spStimeCache[a].d.ts[m] || 0; }
+function spPianoExcel() {
+  if (typeof XLSX === 'undefined') { showToast('Libreria Excel non disponibile'); return; }
+  var anno = spAnnoCorrente(), d = spPianoDati(anno), hdr = ['Categoria'].concat(d.mesi.map(function(m) { return cassaMeseTesto(m); })).concat(['Totale anno']);
+  var rows = [hdr];
+  d.cats.forEach(function(c) { var t = 0, r = [c]; d.mesi.forEach(function(m) { var x = ((d.cert[c] || {})[m] || 0) + ((d.stima[c] || {})[m] || 0); t += x; r.push(Math.round(x * 100) / 100); }); r.push(Math.round(t * 100) / 100); rows.push(r); });
+  var tot = ['TOTALE PREVISTO'], t2 = 0; d.mesi.forEach(function(m) { var x = d.tc[m] + d.ts[m]; t2 += x; tot.push(Math.round(x * 100) / 100); }); tot.push(Math.round(t2 * 100) / 100); rows.push(tot);
+  rows.push(['di cui già programmate'].concat(d.mesi.map(function(m) { return Math.round(d.tc[m] * 100) / 100; })).concat([Math.round(d.mesi.reduce(function(a, m) { return a + d.tc[m]; }, 0) * 100) / 100]));
+  rows.push(['di cui stimate (anno prima +' + d.aum + '%)'].concat(d.mesi.map(function(m) { return Math.round(d.ts[m] * 100) / 100; })).concat([Math.round(d.mesi.reduce(function(a, m) { return a + d.ts[m]; }, 0) * 100) / 100]));
+  var ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [{ wch: 32 }].concat(d.mesi.map(function() { return { wch: 10 }; })).concat([{ wch: 13 }]);
+  var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Piano spese ' + anno); XLSX.writeFile(wb, 'Piano_spese_' + anno + '.xlsx');
+}
+// Prezzi minimi per mese: il listino tiene la sua stagionalità, scalato (K) in modo che l'anno copra costi (+ commissioni + utile)
+function spPrezziPeriodo(anno) {
+  var c = cassaGet(), be = cassaBeDefault(c), r = cassaCalcola(anno + '-01'), rooms = DB.get('rooms') || [], camere = be.camere || rooms.length || 1;
+  var comm = be.comm === null ? cassaCommMedia() : (parseFloat(be.comm) || 0), utile = (c.be && c.be.utile !== undefined) ? (parseFloat(c.be.utile) || 0) : 15, occM = (c.be && c.be.occMese) || {};
+  var voci = ['spese', 'stime', 'fisso', 'altro', 'f24', 'iva'], out = [], costiAnno = 0, base = 0;
+  r.mesi.forEach(function(m) {
+    var p = m.split('-'), nG = new Date(+p[0], +p[1], 0).getDate(), costi = voci.reduce(function(a, k) { return a + (be[k] && r.righe[k] ? (r.righe[k][m] || 0) : 0); }, 0);
+    var somma = 0, n = 0; rooms.forEach(function(room) { for (var d = 1; d <= nG; d++) { var pr = 0; try { pr = getPrezzoListino(room.id, 2, m + '-' + ('0' + d).slice(-2), 'standard') || 0; } catch (e) {} if (pr > 0) { somma += pr; n++; } } });
+    var listino = n ? somma / n : 0, occ = (occM[m.slice(5)] !== undefined && occM[m.slice(5)] !== '') ? parseFloat(occM[m.slice(5)]) : be.occ;
+    var vend = camere * nG * (listino ? occ / 100 : 0);
+    var det = {}; voci.concat(['comm']).forEach(function(k) { det[k] = (k === 'comm' || (be[k] && r.righe[k])) ? ((r.righe[k] || {})[m] || 0) : 0; });
+    costiAnno += costi; base += listino * vend; out.push({ m: m, costi: costi, listino: listino, occ: occ, vend: vend, reale: r.righe.entrate[m] || 0, det: det });
+  });
+  var k0 = base ? costiAnno / (1 - comm / 100) / base : 0, k1 = base ? costiAnno / (1 - comm / 100) / (1 - utile / 100) / base : 0;
+  out.forEach(function(x) { x.min = x.listino * k0; x.cons = x.listino * k1; });
+  return { righe: out, realeAnno: out.reduce(function(a, x) { return a + x.reale; }, 0), costiAnno: costiAnno, comm: comm, utile: utile, k0: k0, k1: k1, incassoListino: base, margine: base * (1 - comm / 100) - costiAnno };
+}
+function spOccMese(mm, v) { var c = cassaGet(); if (!c.be) c.be = {}; if (!c.be.occMese) c.be.occMese = {}; if (v === '' || v === null) delete c.be.occMese[mm]; else c.be.occMese[mm] = parseFloat(v) || 0; cassaSalva(c); renderSpese(); }
+function spControlloHtml(anno) {
+  var d = speseGet().voci, oggi = today(), av = [], c = cassaGet(), be = cassaBeDefault(c), r = cassaCalcola(anno + '-01');
+  var sm = function(k) { return r.mesi.reduce(function(a, m) { return a + (r.righe[k][m] || 0); }, 0); };
+  var oc = speseOccorrenze(anno + '-01-01', anno + '-12-31');
+  var scad = d.filter(function(v) { return v.stato === 'dapagare' && v.data < oggi; });
+  if (scad.length) av.push(['🔴', scad.length + ' spese da pagare sono già scadute (' + spFmt(scad.reduce(function(a, v) { return a + (parseFloat(v.importo) || 0); }, 0)) + '). Segnale come pagate o pagale.']);
+  var f24s = oc.filter(function(o) { return o.v.tipo === 'f24' || /f24/i.test(o.v.cat || ''); }).reduce(function(a, o) { return a + o.importo; }, 0);
+  if (f24s > 0 && be.f24 && sm('f24') > 0) av.push(['🟠', 'Hai F24 sia nelle Spese (' + spFmt(f24s) + ') sia nelle voci "F24 / imposte" della Previsione di cassa (' + spFmt(sm('f24')) + '): nel costo minimo si contano <b>due volte</b>. Togli la spunta di una delle due.']);
+  var ivas = oc.filter(function(o) { return /\biva\b/i.test(o.v.cat || ''); }).reduce(function(a, o) { return a + o.importo; }, 0);
+  if (ivas > 0 && be.iva && sm('iva') > 0) av.push(['🟠', 'L\'IVA è contata sia nelle Spese sia nella Previsione di cassa: controlla di non contarla due volte.']);
+  var altri = sm('fisso') + sm('altro');
+  if (altri > 0 && oc.length) av.push(['🟡', 'Hai anche "Costi fissi / Altri costi" inseriti nella Previsione di cassa (' + spFmt(altri) + ') oltre alle Spese: se sono le stesse bollette o rate, sono contate due volte.']);
+  var annoOggi = parseInt(oggi.slice(0, 4)), vuoti = [];
+  if (anno <= annoOggi) { var lim = anno < annoOggi ? 12 : parseInt(oggi.slice(5, 7)) - 1; for (var i = 1; i <= lim; i++) { var mm = anno + '-' + ('0' + i).slice(-2); if (!oc.some(function(o) { return o.data.slice(0, 7) === mm; })) vuoti.push(cassaMeseTesto(mm)); } }
+  if (vuoti.length) av.push(['🟡', 'Nei mesi <b>' + vuoti.join(', ') + '</b> non risulta nessuna spesa registrata: mancano bollette o pagamenti?']);
+  var senza = oc.filter(function(o) { return !o.v.cat || o.v.cat === 'Altro'; }).length;
+  if (senza) av.push(['⚪', senza + ' spese sono in categoria "Altro": se puoi, mettile nella categoria giusta per avere un piano più preciso.']);
+  return '<div class="card" style="margin-bottom:16px;border-left:4px solid ' + (av.length ? '#f59e0b' : '#22c55e') + '"><div class="card-header"><span class="card-title">🔎 Controllo spese ' + anno + '</span></div><div class="modal-body" style="font-size:13px;line-height:1.55">' +
+    (av.length ? av.map(function(a) { return '<div style="margin-bottom:6px">' + a[0] + ' ' + a[1] + '</div>'; }).join('') : '✅ Tutto a posto: nessuna spesa scaduta, nessun doppio conteggio, nessun mese vuoto.') +
+    '<div style="margin-top:8px;font-size:11.5px;color:var(--text3)">Tutte le spese registrate (pagate e da pagare, anche ripetute) entrano nel costo minimo della camera e nella Previsione di cassa.</div></div></div>';
+}
+
+function spDettaglioCostiHtml(pp) {
+  var nomi = { spese: 'Spese registrate', stime: 'Spese stimate', fisso: 'Costi fissi (Prev. cassa)', altro: 'Altri costi (Prev. cassa)', f24: 'F24 (Prev. cassa)', iva: 'IVA (Prev. cassa)' }, ks = Object.keys(nomi).filter(function(k) { return pp.righe.some(function(x) { return x.det[k]; }); });
+  if (!ks.length) return '';
+  return '<div style="margin-top:14px;font-weight:700;font-size:13px">Da cosa sono fatti i costi di ogni mese</div><div style="overflow-x:auto;border:1px solid var(--border2);border-radius:8px;margin-top:6px"><table style="border-collapse:collapse;font-size:12.5px;width:100%"><tr style="background:var(--surface2)"><th style="padding:6px 7px;text-align:left">Mese</th>' + ks.map(function(k) { return '<th style="padding:6px 7px;text-align:right">' + nomi[k] + '</th>'; }).join('') + '<th style="padding:6px 7px;text-align:right">Totale</th></tr>' +
+    pp.righe.map(function(x) { return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 7px;font-weight:600">' + cassaMeseTesto(x.m) + '</td>' + ks.map(function(k) { return '<td style="padding:5px 7px;text-align:right">' + cassaNum(x.det[k]) + '</td>'; }).join('') + '<td style="padding:5px 7px;text-align:right;font-weight:800">' + cassaNum(x.costi) + '</td></tr>'; }).join('') + '</table></div><div style="font-size:11.5px;color:var(--text3);margin-top:6px">Se un importo non ti torna, apri il Registro spese e controlla quella voce (o le voci "Costi fissi / Altri costi" nella Previsione di cassa: potrebbero contare la stessa spesa due volte).</div>';
+}
+function renderSpesePiano() {
+  var el = document.getElementById('page-spese'); if (!el) return;
+  var anno = spAnnoCorrente(), d = spPianoDati(anno), n0 = cassaNum, c = cassaGet(), be = cassaBeDefault(c);
+  var totC = d.mesi.reduce(function(a, m) { return a + d.tc[m]; }, 0), totS = d.mesi.reduce(function(a, m) { return a + d.ts[m]; }, 0), tot = totC + totS;
+  var pesante = d.mesi.reduce(function(a, m) { return (d.tc[m] + d.ts[m]) > (d.tc[a] + d.ts[a]) ? m : a; }, d.mesi[0]);
+  var card = function(t, v, col) { return '<div style="flex:1 1 170px;background:var(--surface);border:1px solid var(--border2);border-radius:10px;border-top:4px solid ' + col + ';padding:12px 14px"><div style="font-size:11px;color:var(--text3)">' + t + '</div><div style="font-size:19px;font-weight:800;margin-top:2px">' + v + '</div></div>'; };
+  var cell = function(cv, sv) { if (!cv && !sv) return '<td style="padding:5px 7px;text-align:right;color:var(--text3)">—</td>'; return '<td style="padding:5px 7px;text-align:right">' + (cv ? n0(cv) : '') + (sv ? '<div style="font-size:11px;color:#b45309;font-style:italic" title="Stima: spese una-tantum dell\'anno prima con l\'aumento indicato">~' + n0(sv) + '</div>' : '') + '</td>'; };
+  var righe = d.cats.map(function(cat) {
+    var t = 0; d.mesi.forEach(function(m) { t += ((d.cert[cat] || {})[m] || 0) + ((d.stima[cat] || {})[m] || 0); });
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 7px;white-space:nowrap;font-weight:600;position:sticky;left:0;background:var(--surface)">' + cassaEsc(cat) + '</td>' + d.mesi.map(function(m) { return cell((d.cert[cat] || {})[m] || 0, (d.stima[cat] || {})[m] || 0); }).join('') + '<td style="padding:5px 7px;text-align:right;font-weight:800">' + n0(t) + '</td></tr>';
+  }).join('');
+  var tabella = d.cats.length ? '<div style="overflow-x:auto;border:1px solid var(--border2);border-radius:8px"><table style="border-collapse:collapse;font-size:12.5px;width:100%"><tr style="background:var(--surface2)"><th style="padding:6px 7px;text-align:left;position:sticky;left:0;background:var(--surface2)">Categoria</th>' + d.mesi.map(function(m) { return '<th style="padding:6px 7px;text-align:right">' + cassaMeseTesto(m).slice(0, 3) + '</th>'; }).join('') + '<th style="padding:6px 7px;text-align:right">Anno</th></tr>' + righe +
+    '<tr style="border-top:2px solid var(--border2);background:var(--surface2)"><td style="padding:6px 7px;font-weight:800;position:sticky;left:0;background:var(--surface2)">TOTALE MESE</td>' + d.mesi.map(function(m) { return '<td style="padding:6px 7px;text-align:right;font-weight:800">' + n0(d.tc[m] + d.ts[m]) + '</td>'; }).join('') + '<td style="padding:6px 7px;text-align:right;font-weight:800">' + n0(tot) + '</td></tr></table></div>'
+    : '<div style="color:var(--text3);font-size:13px">Non ci sono ancora spese: registrale nella scheda "Registro spese" e qui comparirà il piano.</div>';
+  var maxT = Math.max.apply(null, d.mesi.map(function(m) { return d.tc[m] + d.ts[m]; }).concat([1]));
+  var barre = '<div style="display:flex;gap:6px;align-items:flex-end;height:90px;margin:12px 0 4px">' + d.mesi.map(function(m) { var hc = Math.round(d.tc[m] / maxT * 100), hs = Math.round(d.ts[m] / maxT * 100); return '<div style="flex:1;display:flex;flex-direction:column;align-items:center" title="' + cassaMeseTesto(m) + ': ' + n0(d.tc[m] + d.ts[m]) + ' €"><div style="width:100%;height:76px;display:flex;flex-direction:column;justify-content:flex-end"><div style="background:#fcd9a8;height:' + hs + '%"></div><div style="background:#ef6b5b;height:' + hc + '%"></div></div><div style="font-size:10px;color:var(--text3)">' + cassaMeseTesto(m).slice(0, 3) + '</div></div>'; }).join('') + '</div>';
+  // prezzi minimi
+  var pp = spPrezziPeriodo(anno), fm = function(x) { return x ? x.toLocaleString('it-IT', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + ' €' : '—'; };
+  var inpS = 'style="padding:5px;width:70px;border:1px solid var(--border2);border-radius:6px"';
+  var prow = pp.righe.map(function(x) {
+    var mm = x.m.slice(5), esito = !x.listino ? '—' : (x.listino >= x.cons ? '<span style="color:#1b6b34;font-weight:700">✓ guadagni</span>' : (x.listino >= x.min ? '<span style="color:#b45309;font-weight:700">⚠ copri, ma senza utile</span>' : '<span style="color:#a61e1e;font-weight:700">✗ sotto i costi</span>'));
+    return '<tr style="border-top:1px solid var(--border)"><td style="padding:5px 7px;font-weight:600">' + cassaMeseTesto(x.m) + '</td><td style="padding:5px 7px"><input type="number" min="0" max="100" value="' + x.occ + '" onchange="spOccMese(\'' + mm + '\',this.value)" style="width:56px;padding:3px"> %</td><td style="padding:5px 7px;text-align:right;color:#1a73e8">' + n0(x.reale) + '</td><td style="padding:5px 7px;text-align:right">' + n0(x.costi) + '</td><td style="padding:5px 7px;text-align:right">' + (x.listino ? fm(x.listino) : '<span title="Nessun prezzo di listino in questo mese: non entra nel calcolo" style="color:var(--text3)">no listino</span>') + '</td><td style="padding:5px 7px;text-align:right">' + fm(x.min) + '</td><td style="padding:5px 7px;text-align:right;font-weight:800;background:#e9f7ee">' + fm(x.cons) + '</td><td style="padding:5px 7px">' + esito + '</td></tr>';
+  }).join('');
+  var msg = !pp.incassoListino ? '<div style="background:#fff7e6;border-radius:8px;padding:10px 12px;font-size:13px">Non trovo i prezzi di listino per il ' + anno + ': compila prima il Listino prezzi / Calendario prezzi.</div>'
+    : '<div style="background:' + (pp.margine >= 0 ? '#e9f7ee' : '#fde2e2') + ';border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5">Con i prezzi di listino di oggi e l\'occupazione indicata incassi circa <b>' + spFmt(pp.incassoListino) + '</b>; tolte le commissioni (' + pp.comm.toFixed(1) + '%) restano <b>' + spFmt(pp.incassoListino * (1 - pp.comm / 100)) + '</b> contro <b>' + spFmt(pp.costiAnno) + '</b> di costi: ' + (pp.margine >= 0 ? '<b style="color:#1b6b34">ti restano ' + spFmt(pp.margine) + ' di guadagno</b>' : '<b style="color:#a61e1e">ti mancano ' + spFmt(-pp.margine) + '</b>') + '.<br>Per coprire i costi e avere il ' + pp.utile + '% di utile il listino dovrebbe essere al <b>' + Math.round(pp.k1 * 100) + '%</b> di quello attuale' + (pp.k1 > 1 ? ' (cioè <b>+' + Math.round((pp.k1 - 1) * 100) + '%</b>)' : ' (puoi anche abbassare i prezzi)') + '.<br><span style="color:var(--text2)">⚠ Questa è una <b>stima</b> (listino × occupazione indicata). Incassato davvero dalle prenotazioni nel ' + anno + ': <b>' + spFmt(pp.realeAnno) + '</b>' + (pp.realeAnno ? ' → dopo le commissioni circa <b>' + spFmt(pp.realeAnno * (1 - pp.comm / 100)) + '</b>, contro <b>' + spFmt(pp.costiAnno) + '</b> di costi (differenza <b>' + spFmt(pp.realeAnno * (1 - pp.comm / 100) - pp.costiAnno) + '</b>)' : '') + '. I mesi senza listino non entrano nel calcolo.</span></div>';
+  el.innerHTML = '<div class="page-header"><div><div class="page-title">💸 Spese della struttura</div><div class="page-subtitle">Piano delle spese dell\'anno e prezzi minimi della camera</div></div><div class="flex-row"><button class="btn btn-sm" onclick="spVai(\'registro\')">📒 Registro spese</button><button class="btn btn-sm btn-primary" onclick="spVai(\'piano\')">📅 Piano e prezzi</button><button class="btn btn-sm" onclick="spPianoExcel()">📊 Esporta Excel</button></div></div><div class="page-content">' +
+    '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><button class="btn btn-sm" onclick="spCambiaAnno(-1)">◀</button><div style="font-weight:800;font-size:18px;min-width:70px;text-align:center">' + anno + '</div><button class="btn btn-sm" onclick="spCambiaAnno(1)">▶</button></div>' +
+    '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">' + card('Spese previste ' + anno, spFmt(tot), '#ef4444') + card('Già programmate (registrate e ripetute)', spFmt(totC), '#f97316') + card('Stimate dall\'anno prima', spFmt(totS), '#f59e0b') + card('Media al mese', spFmt(tot / 12), '#6366f1') + card('Mese più pesante', cassaMeseTesto(pesante) + ' · ' + spFmt(d.tc[pesante] + d.ts[pesante]), '#8b5cf6') + '</div>' +
+    spControlloHtml(anno) +
+    '<div class="card" style="margin-bottom:16px"><div class="card-header"><span class="card-title">📅 Cosa spenderai mese per mese nel ' + anno + '</span></div><div class="modal-body">' +
+      '<div style="font-size:12.5px;color:var(--text2);margin-bottom:10px">I numeri neri sono spese già registrate o che si ripetono (rate, abbonamenti, bollette ripetute). I numeri <span style="color:#b45309;font-style:italic">~arancioni</span> sono una stima: le spese una-tantum dell\'anno prima (manutenzioni, bollette, tasse) riproposte nello stesso mese con un aumento del <input type="number" step="0.5" value="' + d.aum + '" onchange="spPianoImp(\'aum\',parseFloat(this.value)||0)" style="width:60px;padding:3px"> %. Quando registri la spesa vera, la stima di quel mese sparisce.</div>' + tabella + barre +
+      '<label style="font-size:12.5px;display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" ' + (be.stime ? 'checked' : '') + ' onchange="cassaBeImp(\'stime\',this.checked);renderSpese()" style="width:auto;margin:0"> Conta anche le spese stimate nella Previsione di cassa e nel costo minimo della camera</label></div></div>' +
+    '<div class="card"><div class="card-header"><span class="card-title">🎯 Prezzo della camera per periodo — per non rimetterci e guadagnare</span></div><div class="modal-body">' +
+      '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px"><div><label style="font-size:11px;font-weight:700;display:block">Utile che vuoi ottenere (% sugli incassi)</label><input type="number" step="1" min="0" max="90" value="' + pp.utile + '" onchange="cassaBeImp(\'utile\',parseFloat(this.value)||0);renderSpese()" ' + inpS + '> %</div><div style="font-size:12px;color:var(--text3);max-width:520px">Occupazione e commissioni OTA sono quelle della Previsione di cassa. Puoi cambiare l\'occupazione di ogni mese qui sotto (stagione alta/bassa).</div></div>' + msg +
+      (pp.incassoListino ? '<div style="overflow-x:auto;margin-top:12px;border:1px solid var(--border2);border-radius:8px"><table style="border-collapse:collapse;font-size:12.5px;width:100%"><tr style="background:var(--surface2);text-align:right"><th style="padding:6px 7px;text-align:left">Mese</th><th style="padding:6px 7px;text-align:left">Occupazione prevista</th><th style="padding:6px 7px;text-align:right">Incassato (prenotazioni) €</th><th style="padding:6px 7px;text-align:right">Costi del mese €</th><th style="padding:6px 7px;text-align:right">Tuo listino medio (2 pers.)</th><th style="padding:6px 7px;text-align:right">Prezzo minimo (pari)</th><th style="padding:6px 7px;text-align:right">Prezzo consigliato (con utile)</th><th style="padding:6px 7px;text-align:left">Esito</th></tr>' + prow + '</table></div>' +
+      '<div style="font-size:11.5px;color:var(--text3);margin-top:8px;line-height:1.5">Come si calcola: i costi di tutto l\'anno (spese + eventuali costi fissi, F24… spuntati nella Previsione di cassa) più le commissioni OTA vengono divisi sulle notti che pensi di vendere, rispettando la stagionalità del tuo listino (estate più cara, inverno più economico). "Prezzo minimo" = non ci rimetti; "consigliato" = ci guadagni l\'utile scelto. Prezzi per camera doppia, a notte.</div>' + spDettaglioCostiHtml(pp) : '') +
+    '</div></div></div>';
+}
+
 function renderSpese() {
   var el = document.getElementById('page-spese'); if (!el) return;
+  if (spVista === 'piano') return renderSpesePiano();
   var anno = spAnnoCorrente(), oc = speseOccorrenze(anno + '-01-01', anno + '-12-31');
   var totAnno = oc.reduce(function(s, o) { return s + o.importo; }, 0);
   // incassi e commissioni dall'impianto di Previsione di cassa (stesse regole), così i numeri coincidono
@@ -27495,7 +27792,7 @@ function renderSpese() {
       '<td style="white-space:nowrap">' + (v.stato === 'dapagare' ? '<button class="btn btn-sm btn-primary" title="Segna come pagata" onclick="spSegnaPagata(\'' + v.id + '\')">✓</button> ' : '') + '<button class="btn btn-sm" title="Modifica' + (v.rip ? ' (anche le ripetizioni)' : '') + '" onclick="spModifica(\'' + v.id + '\')">✎</button> <button class="btn btn-sm" style="color:var(--red)" title="Elimina" onclick="spElimina(\'' + v.id + '\')">✕</button></td></tr>';
   }).join('');
   el.innerHTML = '<div class="page-header"><div><div class="page-title">💸 Spese della struttura</div><div class="page-subtitle">Bollette, condominio, manutenzione, tasse: tutto ciò che spendi, con il lavoro svolto e l\'importo</div></div>' +
-    '<div class="flex-row"><button class="btn btn-sm" onclick="spExcel()">📊 Esporta Excel</button></div></div><div class="page-content">' +
+    '<div class="flex-row"><button class="btn btn-sm btn-primary" onclick="spVai(\'registro\')">📒 Registro spese</button><button class="btn btn-sm" onclick="spVai(\'piano\')">📅 Piano e prezzi</button><button class="btn btn-sm" onclick="spExcel()">📊 Esporta Excel</button></div></div><div class="page-content">' +
     '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><button class="btn btn-sm" onclick="spCambiaAnno(-1)">◀</button><div style="font-weight:800;font-size:18px;min-width:70px;text-align:center">' + anno + '</div><button class="btn btn-sm" onclick="spCambiaAnno(1)">▶</button></div>' +
     '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">' + card('Spese dell\'anno', spFmt(totAnno), '#ef4444') + card('Incassi prenotazioni', spFmt(incassi), '#22c55e') + card('Commissioni OTA (stima)', spFmt(comm), '#f59e0b') + card('Ancora da pagare', spFmt(speseGet().voci.filter(function(v) { return v.stato === 'dapagare' && !v.rip; }).reduce(function(s, v) { return s + (parseFloat(v.importo) || 0); }, 0)), '#8b5cf6') +
       card('Resta (incassi − commissioni − spese)', '<span style="color:' + (resta < 0 ? '#a61e1e' : '#1b6b34') + '">' + spFmt(resta) + '</span>', resta < 0 ? '#ef4444' : '#16a34a') + '</div>' +
@@ -27511,7 +27808,7 @@ function renderSpese() {
         '<div>' + lab('Pagato con') + '<select id="sp-met" ' + inp + '>' + SP_METODI.map(function(m) { return '<option' + (ed.metodo === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div>' +
         '<div>' + lab('N. fattura (facoltativo)') + '<input type="text" id="sp-fatt" value="' + cassaEsc(ed.fattura || '') + '" ' + inp + '></div>' +
         '<div style="grid-column:span 2">' + lab('Riferimento pagamento (facoltativo)') + '<input type="text" id="sp-rif" value="' + cassaEsc(ed.rifpag || '') + '" placeholder="' + cassaEsc(SP_TIPO_RIF[ed.tipo || 'bolletta']) + '" ' + inp + '></div>' +
-        '<div style="grid-column:1/-1;border:1px dashed var(--border2);border-radius:8px;padding:10px">' + lab('📎 Allega la bolletta / F24 / bollettino (PDF o foto)') + '<input type="file" id="sp-file" accept="application/pdf,image/*" onchange="spCaricaFile(this)" style="font-size:12.5px"><div id="sp-allegato-box" style="margin-top:8px">' + spBoxAllegato() + '</div></div>' +
+        '<div style="grid-column:1/-1;border:1px dashed var(--border2);border-radius:8px;padding:10px">' + lab('📎 Allega la bolletta / F24 / bollettino (PDF o foto)') + '<input type="file" id="sp-file" accept="application/pdf,image/*" onchange="spCaricaFile(this)" style="font-size:12.5px"><div id="sp-allegato-box" style="margin-top:8px">' + spBoxAllegato() + '</div><div id="sp-letto" style="margin-top:8px"></div></div>' +
         '<div>' + lab('Si ripete?') + '<select id="sp-rip" ' + inp + '>' + Object.keys(SP_RIP).map(function(k) { return '<option value="' + k + '"' + ((ed.rip || '') === k ? ' selected' : '') + '>' + SP_RIP[k] + '</option>'; }).join('') + '</select></div>' +
         '<div>' + lab('Fino al mese (se si ripete)') + '<input type="month" id="sp-fino" value="' + (ed.fino || '') + '" ' + inp + '></div>' +
         '<div style="grid-column:span 2">' + lab('Nota (facoltativa)') + '<input type="text" id="sp-nota" value="' + cassaEsc(ed.nota || '') + '" ' + inp + '></div>' +
@@ -27526,8 +27823,7 @@ function renderSpese() {
     '</div></div></div>';
 }
 
-// ═══ AGGIORNAMENTO DIRETTO DEL PMS SU GITHUB (senza passare dal sito GitHub) ═══
-// Il file nuovo viene scelto dal PC e inviato a GitHub con l'API "contents"; GitHub Pages lo pubblica in 1-2 minuti.
+// ═══ AGGIORNA APP (pulsante della Dashboard): pubblica su GitHub il file nuovo e ricarica quando è online ═══
 // La chiave (token) resta SOLO nel browser di questo dispositivo (localStorage).
 function ghDefault() {
   var h = location.hostname, p = location.pathname.split('/').filter(Boolean);
@@ -27551,34 +27847,44 @@ function ghApi(c, method, body) {
   return fetch(u, { method: method, headers: { 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
 }
 function ghMsg(el, html, col) { var m = document.getElementById(el || 'gh-msg'); if (m) { m.style.color = col || 'var(--text2)'; m.innerHTML = html; } }
-function ghCardHtml() {
-  var c = ghGet(), buildAttuale = (document.getElementById('app-build-tag') || {}).textContent || '';
+function ghSetupHtml(c) {
   var inp = 'style="width:100%;padding:7px;border:1px solid var(--border2);border-radius:6px;font-size:13px"';
-  return '<div class="card" id="imp-sez-aggiorna" style="max-width:500px;flex:1 1 460px"><div class="card-header"><span class="card-title">🔄 Aggiorna il PMS da file</span></div>' +
-    '<div class="modal-body"><div style="font-size:12.5px;color:var(--text3);margin-bottom:10px">Scegli qui il file nuovo che ti mando: il PMS lo pubblica da solo su GitHub. Non devi più aprire il sito GitHub. Dopo 1-2 minuti ricarica la pagina.</div>' +
-    '<div style="font-size:12.5px;margin-bottom:10px">Versione attuale: <strong>' + cassaEsc(buildAttuale.trim()) + '</strong></div>' +
-    '<div id="gh-setup" style="margin-bottom:12px">' + (c.token ? '<span style="font-size:12.5px;color:#15803d">✓ Chiave GitHub salvata su questo dispositivo.</span> <button class="btn btn-sm" onclick="ghMostraSetup(true)">Cambia</button>' : ghSetupHtml(c, inp)) + '</div>' +
-    '<label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px">1) Scegli il file nuovo (.html)</label><input type="file" id="gh-file" accept=".html,text/html" style="font-size:12.5px;margin-bottom:10px;width:100%">' +
-    '<button class="btn btn-primary" onclick="ghPubblica()">🚀 Pubblica la nuova versione</button><div id="gh-msg" style="font-size:12.5px;margin-top:10px;line-height:1.5"></div></div></div>';
-}
-function ghSetupHtml(c, inp) {
-  return '<div style="border:1px dashed var(--border2);border-radius:8px;padding:10px"><div style="font-size:12.5px;margin-bottom:8px"><strong>Solo la prima volta:</strong> serve una "chiave" GitHub (token).<br>' +
-    '1. Vai su github.com → tua foto → <em>Settings</em> → <em>Developer settings</em> → <em>Personal access tokens</em> → <em>Fine-grained tokens</em> → <em>Generate new token</em>.<br>' +
-    '2. Scegli <em>Only select repositories</em> e seleziona SOLO questo sito. In <em>Permissions → Repository permissions</em> metti <em>Contents: Read and write</em>.<br>3. Copia la chiave e incollala qui sotto.</div>' +
+  return '<div style="border:1px dashed var(--border2);border-radius:8px;padding:10px"><div style="font-size:12.5px;margin-bottom:8px"><strong>Solo la prima volta:</strong> serve una "chiave" GitHub (token) che permette al PMS di pubblicare il file.<br>' +
+    'github.com → tua foto → <em>Settings</em> → <em>Developer settings</em> → <em>Fine-grained tokens</em> → <em>Generate new token</em>. Scegli solo il repository del PMS e metti <em>Contents: Read and write</em>.</div>' +
     '<label style="font-size:11px;font-weight:700">Chiave (token)</label><input type="password" id="gh-token" placeholder="github_pat_…" ' + inp + '>' +
     '<div style="display:flex;gap:6px;margin-top:6px"><div style="flex:1"><label style="font-size:11px;font-weight:700">Utente GitHub</label><input id="gh-owner" value="' + cassaEsc(c.owner) + '" ' + inp + '></div><div style="flex:1"><label style="font-size:11px;font-weight:700">Repository</label><input id="gh-repo" value="' + cassaEsc(c.repo) + '" ' + inp + '></div></div>' +
     '<div style="margin-top:6px"><label style="font-size:11px;font-weight:700">Nome del file sul sito</label><input id="gh-path" value="' + cassaEsc(c.path) + '" ' + inp + '></div>' +
-    '<button class="btn btn-sm btn-primary" style="margin-top:8px" onclick="ghSalvaSetup()">💾 Salva</button></div>';
+    '<button class="btn btn-sm btn-primary" style="margin-top:8px" onclick="ghSalvaSetup()">💾 Salva chiave</button></div>';
 }
-function ghMostraSetup() { var c = ghGet(); c.token = ''; document.getElementById('gh-setup').innerHTML = ghSetupHtml(c, 'style="width:100%;padding:7px;border:1px solid var(--border2);border-radius:6px;font-size:13px"'); }
+function aggiornaAppApri(forzaSetup) {
+  var c = ghGet(), build = ((document.getElementById('app-build-tag') || {}).textContent || '').trim();
+  var setup = (c.token && !forzaSetup) ? '<span style="font-size:12.5px;color:#15803d">✓ Chiave GitHub salvata su questo dispositivo.</span> <button class="btn btn-sm" onclick="aggiornaAppApri(true)">Cambia</button>' : ghSetupHtml(c);
+  showModal('🔄 Aggiorna app',
+    '<div style="font-size:12.5px;color:var(--text3);margin-bottom:10px">Scegli il file nuovo che ti mando: il PMS lo pubblica da solo su GitHub e, appena è online, ricarica la pagina. Se non hai nessun file nuovo, usa "Solo ricarica".</div>' +
+    '<div style="font-size:12.5px;margin-bottom:10px">Versione attuale: <strong>' + cassaEsc(build) + '</strong></div>' +
+    '<div style="margin-bottom:12px">' + setup + '</div>' +
+    '<label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px">Scegli il file nuovo (.html)</label><input type="file" id="gh-file" accept=".html,text/html" style="font-size:12.5px;width:100%">' +
+    '<div id="gh-msg" style="font-size:12.5px;margin-top:10px;line-height:1.5"></div>',
+    '<button class="btn" onclick="closeModal()">Chiudi</button><button class="btn" onclick="forzaAggiornamentoApp()" title="Ricarica la pagina scaricando l\'ultima versione da GitHub">↻ Solo ricarica</button><button class="btn btn-primary" id="gh-pub" onclick="ghPubblica()">🚀 Pubblica e aggiorna</button>', '520px');
+}
 function ghSalvaSetup() {
   var t = document.getElementById('gh-token').value.trim(), o = document.getElementById('gh-owner').value.trim(), r = document.getElementById('gh-repo').value.trim(), p = document.getElementById('gh-path').value.trim().replace(/^\/+/, '');
   if (!t || !o || !r || !p) { showToast('Compila chiave, utente, repository e nome file'); return; }
   localStorage.setItem('dfGhCfg', JSON.stringify({ owner: o, repo: r, path: p, branch: 'main', token: t }));
-  showToast('✓ Salvato'); var el = document.getElementById('imp-sez-aggiorna'); if (el) el.outerHTML = ghCardHtml();
+  showToast('✓ Salvato'); aggiornaAppApri();
+}
+async function ghAttendiOnline(bNew) {
+  var url = location.origin + location.pathname;
+  for (var i = 0; i < 27; i++) {
+    ghMsg(null, '⏳ Pubblicato su GitHub. Aspetto che la nuova versione sia online… (' + (i * 10) + ' s)', '#1a73e8');
+    await new Promise(function(ok) { setTimeout(ok, 10000); });
+    try { var r = await fetch(url + '?_chk=' + Date.now(), { cache: 'no-store' }); var tx = await r.text(); if (tx.indexOf(bNew) >= 0) { ghMsg(null, '✅ Nuova versione online (' + cassaEsc(bNew) + '): ricarico…', '#15803d'); setTimeout(forzaAggiornamentoApp, 800); return; } } catch (e) {}
+  }
+  ghMsg(null, '✅ Pubblicato (' + cassaEsc(bNew) + '), ma GitHub ci mette un po\'. Tra un minuto premi "↻ Solo ricarica".', '#b45309');
+  var b = document.getElementById('gh-pub'); if (b) b.disabled = false;
 }
 async function ghPubblica() {
-  var c = ghGet(), f = (document.getElementById('gh-file') || {}).files && document.getElementById('gh-file').files[0];
+  var c = ghGet(), f = (document.getElementById('gh-file') || {}).files && document.getElementById('gh-file').files[0], btn = document.getElementById('gh-pub');
   if (!c.token) { ghMsg(null, '⚠ Prima salva la chiave GitHub (riquadro sopra).', '#a61e1e'); return; }
   if (!f) { ghMsg(null, '⚠ Scegli prima il file nuovo.', '#a61e1e'); return; }
   try {
@@ -27588,20 +27894,21 @@ async function ghPubblica() {
     if (!/<\/html>\s*$/i.test(txt) || !/DeskFlow/i.test(txt)) { ghMsg(null, '⚠ Questo file non sembra un PMS DeskFlow completo. Non pubblico.', '#a61e1e'); return; }
     if (tNew.trim() !== tOld.trim()) { ghMsg(null, '⚠ Questo file è per un\'altra struttura ("' + cassaEsc(tNew) + '"), qui serve "' + cassaEsc(tOld) + '". Non pubblico.', '#a61e1e'); return; }
     var bNew = (txt.match(/Build \d\d\/\d\d\/\d{4} · \d\d:\d\d/) || ['sconosciuta'])[0], bOld = ((document.getElementById('app-build-tag') || {}).textContent || '').trim();
-    if (!confirm('Pubblico questa versione?\n\nAttuale: ' + bOld + '\nNuova: ' + bNew + '\n\nIl sito si aggiorna in 1-2 minuti.')) { ghMsg(null, 'Annullato.'); return; }
+    if (bOld.indexOf(bNew) >= 0) { if (!confirm('Questo file ha la stessa versione di quella attuale (' + bNew + '). Pubblico lo stesso?')) { ghMsg(null, 'Annullato.'); return; } }
+    else if (!confirm('Pubblico questa versione?\n\nAttuale: ' + bOld + '\nNuova: ' + bNew)) { ghMsg(null, 'Annullato.'); return; }
+    if (btn) btn.disabled = true;
     ghMsg(null, '⏳ Controllo il file attuale su GitHub…');
     var r1 = await ghApi(c, 'GET'), sha;
-    if (r1.status === 401 || r1.status === 403) throw new Error('La chiave non è valida o non ha il permesso "Contents: Read and write" su questo sito.');
-    if (r1.status === 404) { if (!confirm('Il file "' + c.path + '" non esiste ancora su GitHub. Lo creo?')) { ghMsg(null, 'Annullato.'); return; } }
+    if (r1.status === 401 || r1.status === 403) throw new Error('GitHub ha risposto ' + r1.status + ': la chiave non è valida, è scaduta o non ha il permesso "Contents: Read and write" su questo repository.');
+    if (r1.status === 404) { if (!confirm('Il file "' + c.path + '" non esiste ancora su GitHub. Lo creo?')) { ghMsg(null, 'Annullato.'); if (btn) btn.disabled = false; return; } }
     else if (!r1.ok) throw new Error('GitHub ha risposto ' + r1.status);
     else sha = (await r1.json()).sha;
     ghMsg(null, '⏳ Invio a GitHub…');
     var body = { message: 'Aggiornamento PMS ' + bNew, content: ghUtf8b64(buf), branch: c.branch }; if (sha) body.sha = sha;
     var r2 = await ghApi(c, 'PUT', body);
     if (!r2.ok) { var e = {}; try { e = await r2.json(); } catch (x) {} throw new Error((e.message || ('GitHub ha risposto ' + r2.status))); }
-    ghMsg(null, '✅ <strong>Pubblicato!</strong> Versione ' + cassaEsc(bNew) + '. Tra 1-2 minuti chiudi e riapri la pagina (o premi Ctrl+F5) per vedere la novità.', '#15803d');
-    document.getElementById('gh-file').value = '';
-  } catch (err) { console.error(err); ghMsg(null, '⚠ Non riuscito: ' + cassaEsc(err.message || String(err)), '#a61e1e'); }
+    await ghAttendiOnline(bNew);
+  } catch (err) { console.error(err); ghMsg(null, '⚠ Non riuscito: ' + cassaEsc(err.message || String(err)), '#a61e1e'); if (btn) btn.disabled = false; }
 }
 
 function swGalleryRowHTML() {
@@ -32755,8 +33062,6 @@ function renderImpostazioni() {
           </div>
         </div>
       </div>
-
-      ${ghCardHtml()}
 
       <div class="card" id="imp-sez-18" style="max-width:500px;flex:1 1 460px">
         <div class="card-header"><span class="card-title">Sincronizzazione multi-PC (Supabase)</span></div>
@@ -38225,7 +38530,7 @@ function cassaEsc(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').
 
 function cassaCalcola(inizioOpt) {
   var c = cassaGet(), mesi = cassaMesi(inizioOpt || c.inizio, 12);
-  var righe = { entrate: {}, altreEntrate: {}, comm: {}, fisso: {}, iva: {}, f24: {}, altro: {}, spese: {} };
+  var righe = { entrate: {}, altreEntrate: {}, comm: {}, fisso: {}, iva: {}, f24: {}, altro: {}, spese: {}, stime: {} };
   mesi.forEach(function(m) { Object.keys(righe).forEach(function(k) { righe[k][m] = 0; }); });
   (DB.get('bookings') || []).forEach(function(b) {
     if (!b || b.status === 'cancellata' || b.escludiConteggi) return;
@@ -38243,11 +38548,11 @@ function cassaCalcola(inizioOpt) {
     var t = CASSA_TIPI[v.tipo] ? v.tipo : 'altro', k = t === 'entrata' ? 'altreEntrate' : t;
     mesi.forEach(function(m) { if (m >= dal && m <= al) righe[k][m] += imp; });
   });
-  var spM = speseTotaliPerMese(mesi); mesi.forEach(function(m) { righe.spese[m] = spM[m] || 0; });
+  var spM = speseTotaliPerMese(mesi); mesi.forEach(function(m) { righe.spese[m] = spM[m] || 0; righe.stime[m] = cassaBeDefault(c).stime ? spStimeMese(m) : 0; });
   var saldo = parseFloat(c.saldoIniziale) || 0, out = [];
   mesi.forEach(function(m) {
     var ent = righe.entrate[m] + righe.altreEntrate[m];
-    var usc = righe.comm[m] + righe.fisso[m] + righe.iva[m] + righe.f24[m] + righe.altro[m] + righe.spese[m];
+    var usc = righe.comm[m] + righe.fisso[m] + righe.iva[m] + righe.f24[m] + righe.altro[m] + righe.spese[m] + righe.stime[m];
     saldo += ent - usc; out.push({ m: m, ent: ent, usc: usc, mov: ent - usc, saldo: saldo });
   });
   return { c: c, mesi: mesi, righe: righe, tot: out };
@@ -38273,7 +38578,7 @@ function renderPrevisioneCassa() {
     riga('Prenotazioni (incassi)', 'entrate', 1, 'var(--green)', 'Soggiorno di tutte le prenotazioni non cancellate, senza tassa di soggiorno') +
     riga('Altre entrate', 'altreEntrate', 1, 'var(--green)') +
     riga('Commissioni OTA (stima)', 'comm', -1, '#a61e1e', 'Pagate da te con bonifico — calcolate con le percentuali qui sotto') +
-    riga('Costi fissi', 'fisso', -1, '#a61e1e') + riga('IVA', 'iva', -1, '#a61e1e') + riga('F24 / imposte', 'f24', -1, '#a61e1e') + riga('Altri costi', 'altro', -1, '#a61e1e') + riga('Spese registrate', 'spese', -1, '#a61e1e', 'Dalla pagina Spese (bollette, condominio, manutenzione…)') +
+    riga('Costi fissi', 'fisso', -1, '#a61e1e') + riga('IVA', 'iva', -1, '#a61e1e') + riga('F24 / imposte', 'f24', -1, '#a61e1e') + riga('Altri costi', 'altro', -1, '#a61e1e') + riga('Spese registrate', 'spese', -1, '#a61e1e', 'Dalla pagina Spese (bollette, condominio, manutenzione…)') + riga('Spese stimate (anno scorso)', 'stime', -1, '#b45309', 'Stima dal Piano spese: spese una-tantum dell\'anno prima + aumento. Contate solo se attivi la spunta nel Piano spese') +
     '<tr style="border-top:2px solid var(--border2)"><td style="padding:6px 8px;font-weight:700;position:sticky;left:0;background:var(--surface)">Movimento del mese</td>' + r.tot.map(function(x) { return '<td style="padding:6px 8px;text-align:right;font-weight:700;color:' + (x.mov < 0 ? '#a61e1e' : 'var(--text1)') + '">' + (x.mov < 0 ? '−' : '') + cassaNum(Math.abs(x.mov)) + '</td>'; }).join('') + '</tr>' +
     '<tr><td style="padding:8px;font-weight:800;position:sticky;left:0;background:var(--surface)">Saldo a fine mese</td>' + r.tot.map(function(x) { return '<td style="padding:8px;text-align:right;font-weight:800;background:' + (x.saldo < 0 ? '#fde2e2' : '#e9f7ee') + ';color:' + (x.saldo < 0 ? '#a61e1e' : '#1b6b34') + '">' + (x.saldo < 0 ? '−' : '') + cassaNum(Math.abs(x.saldo)) + '</td>'; }).join('') + '</tr></table></div>';
   var imp = '<div class="card" style="margin-top:16px"><div class="card-header"><span class="card-title">⚙ Impostazioni</span></div><div class="modal-body" style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end">' +
@@ -38306,7 +38611,7 @@ function cassaBeImp(k, v) { var c = cassaGet(); if (!c.be) c.be = {}; c.be[k] = 
 function cassaBeDefault(c) {
   var b = c.be || {};
   return { giorni: b.giorni || 365, camere: b.camere || 0, occ: b.occ || 60, comm: (b.comm === undefined || b.comm === null || b.comm === '') ? null : b.comm,
-    spese: b.spese !== false, fisso: b.fisso !== false, altro: b.altro !== false, f24: b.f24 !== false, iva: b.iva === true };
+    spese: b.spese !== false, stime: b.stime === true, fisso: b.fisso !== false, altro: b.altro !== false, f24: b.f24 !== false, iva: b.iva === true };
 }
 function cassaOccupazioneReale(anno) {
   var ini = parseLD(anno + '-01-01'), fine = parseLD((anno + 1) + '-01-01'), notti = 0, incasso = 0, rooms = (DB.get('rooms') || []).length;
@@ -38330,7 +38635,7 @@ function cassaCommMedia() {
 function cassaBeHtml() {
   var c = cassaGet(), anno = c.anno || parseInt(c.inizio.slice(0, 4)), be = cassaBeDefault(c);
   var r = cassaCalcola(anno + '-01'), somma = function(k) { return r.mesi.reduce(function(a, m) { return a + r.righe[k][m]; }, 0); };
-  var voci = [['spese', 'Spese registrate'], ['fisso', 'Costi fissi'], ['altro', 'Altri costi'], ['f24', 'F24 / imposte'], ['iva', 'IVA']];
+  var voci = [['spese', 'Spese registrate'], ['stime', 'Spese stimate (anno scorso)'], ['fisso', 'Costi fissi'], ['altro', 'Altri costi'], ['f24', 'F24 / imposte'], ['iva', 'IVA']];
   var costi = voci.reduce(function(a, v) { return a + (be[v[0]] ? somma(v[0]) : 0); }, 0);
   var real = cassaOccupazioneReale(anno), camere = be.camere || real.rooms || 1;
   var disp = camere * be.giorni, commAuto = cassaCommMedia(), comm = be.comm === null ? commAuto : parseFloat(be.comm) || 0;
@@ -38393,7 +38698,7 @@ function cassaPrevisionale(anno) {
   var costiM = cassaCalcola(anno + '-01'), out = [];
   mesi.forEach(function(m) {
     var r = righe[m], cr = costiM.righe;
-    var costi = (be.spese ? cr.spese[m] : 0) + (be.fisso ? cr.fisso[m] : 0) + (be.altro ? cr.altro[m] : 0) + (be.f24 ? cr.f24[m] : 0) + (be.iva ? cr.iva[m] : 0);
+    var costi = (be.spese ? cr.spese[m] : 0) + (be.stime ? cr.stime[m] : 0) + (be.fisso ? cr.fisso[m] : 0) + (be.altro ? cr.altro[m] : 0) + (be.f24 ? cr.f24[m] : 0) + (be.iva ? cr.iva[m] : 0);
     var vendibili = r.liberiNotti * pv.occLibero / 100, previsto = r.liberiNotti ? r.liberiListino / r.liberiNotti * vendibili : 0;
     var incasso = r.prenIncasso + previsto, commMese = incasso * comm / 100;
     var prezzoMedioLibero = r.liberiNotti ? r.liberiListino / r.liberiNotti : 0;
