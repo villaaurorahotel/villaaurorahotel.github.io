@@ -346,7 +346,7 @@ tr:hover td{background:var(--surface2)}
       <h1>DeskFlow</h1>
       <span id="prop-name">La mia struttura</span>
       <span id="utente-corrente-badge" style="display:none;font-size:10.5px;font-weight:700;color:var(--accent);margin-top:2px"></span>
-      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 17/12/2026 · 20:30</span>
+      <span id="app-build-tag" title="Cambia ad ogni nuova versione del file: se dopo aver caricato su GitHub e ricaricato la pagina (F5/Ctrl+Shift+R) questo codice è diverso da prima, il browser ha davvero preso la versione nuova" style="display:block;font-size:9.5px;color:var(--text3,#999);opacity:.65;margin-top:2px;letter-spacing:.3px">Build 17/12/2026 · 22:00</span>
     </div>
     <button id="btn-refresh-globale" onclick="refreshDatiCorrenti()" title="Aggiorna tutti i dati senza cambiare pagina" style="width:calc(100% - 24px);margin:0 12px 8px;background:var(--accent);color:#fff;border:none;border-radius:8px;padding:9px 12px;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
       <span id="btn-refresh-icon">🔄</span> Aggiorna dati
@@ -27372,6 +27372,8 @@ var SP_TIPO_RIF = { bolletta: 'N. cliente / POD / PDR', f24: 'Codice tributo e p
 var spAllegato = null;
 var SP_METODI = ['Bonifico', 'Contanti', 'Carta', 'Addebito in conto', 'Altro'];
 var SP_RIP = { '': 'Una volta sola', mensile: 'Ogni mese', bimestrale: 'Ogni 2 mesi', trimestrale: 'Ogni 3 mesi', annuale: 'Ogni anno' };
+var spCatAperte = {};
+function spCatToggle(el, enc) { var c = decodeURIComponent(enc), d = el.nextElementSibling, ap = d.style.display === 'none'; d.style.display = ap ? 'block' : 'none'; spCatAperte[c] = ap; var fr = el.querySelector('.sp-freccia'); if (fr) fr.textContent = ap ? '▼' : '▶'; }
 var spAnno = null, spEdit = null, spFiltro = { cat: '', q: '' };
 function speseGet() { var d = DB.getObj('spese', null); if (!d || typeof d !== 'object') d = {}; d.voci = d.voci || []; return d; }
 function speseSalvaDati(d) { DB.setObj('spese', d); }
@@ -27782,7 +27784,12 @@ function renderSpese() {
         '<td style="padding:4px 6px"><div style="height:6px;background:#bbf7d0;border-radius:3px;width:' + Math.round(e / maxM * 100) + '%"></div><div style="height:6px;margin-top:2px;background:#fca5a5;border-radius:3px;width:' + Math.round(s / maxM * 100) + '%"></div></td></tr>';
     }).join('') + '</table></div>';
   var perCatHtml = cats.length ? cats.map(function(c) {
-    return '<div style="margin-bottom:7px"><div style="display:flex;justify-content:space-between;font-size:12.5px"><span>' + cassaEsc(c) + '</span><strong>' + spFmt(perCat[c]) + ' <span style="color:var(--text3);font-weight:500">(' + Math.round(perCat[c] / totAnno * 100) + '%)</span></strong></div><div style="height:6px;background:var(--surface2);border-radius:3px;margin-top:2px"><div style="height:6px;border-radius:3px;background:#f59e0b;width:' + Math.round(perCat[c] / totAnno * 100) + '%"></div></div></div>';
+    var voci = oc.filter(function(o) { return (o.v.cat || 'Altro') === c; }), aperta = !!spCatAperte[c], pc = totAnno ? Math.round(perCat[c] / totAnno * 100) : 0;
+    var dett = voci.map(function(o) {
+      var v = o.v;
+      return '<div style="display:flex;gap:8px;align-items:baseline;padding:5px 4px;border-top:1px solid var(--border);font-size:12.5px"><span style="white-space:nowrap;color:var(--text3);min-width:78px">' + fmtDate(o.data) + (v.rip ? ' 🔁' : '') + '</span><span style="flex:1;min-width:0">' + spBadgeStatoHtml(v).replace('<br>', ' ') + cassaEsc(v.desc || v.cat) + (v.fornitore ? ' <span style="color:var(--text3)">— ' + cassaEsc(v.fornitore) + '</span>' : '') + (v.allegato && v.allegato.url ? ' <a href="' + cassaEsc(v.allegato.url) + '" target="_blank" rel="noopener" title="Apri il documento">📎</a>' : '') + '</span><strong style="white-space:nowrap">' + spFmt(o.importo) + '</strong><button class="btn btn-sm" title="Modifica" onclick="spModifica(\'' + v.id + '\')">✎</button></div>';
+    }).join('');
+    return '<div style="margin-bottom:7px"><div onclick="spCatToggle(this,\'' + encodeURIComponent(c) + '\')" style="cursor:pointer"><div style="display:flex;justify-content:space-between;font-size:12.5px"><span><span class="sp-freccia" style="display:inline-block;width:14px;color:var(--text3)">' + (aperta ? '▼' : '▶') + '</span>' + cassaEsc(c) + ' <span style="color:var(--text3)">(' + voci.length + ')</span></span><strong>' + spFmt(perCat[c]) + ' <span style="color:var(--text3);font-weight:500">(' + pc + '%)</span></strong></div><div style="height:6px;background:var(--surface2);border-radius:3px;margin-top:2px"><div style="height:6px;border-radius:3px;background:#f59e0b;width:' + pc + '%"></div></div></div><div class="sp-dett" style="display:' + (aperta ? 'block' : 'none') + ';margin:6px 0 4px 14px;background:var(--surface2);border-radius:6px;padding:2px 8px">' + dett + '</div></div>';
   }).join('') : '<div style="color:var(--text3);font-size:13px">Nessuna spesa registrata per il ' + anno + '.</div>';
   var q = (spFiltro.q || '').toLowerCase();
   var lista = oc.filter(function(o) { return (!spFiltro.cat || o.v.cat === spFiltro.cat) && (!q || ((o.v.desc || '') + ' ' + (o.v.fornitore || '') + ' ' + (o.v.cat || '') + ' ' + (o.v.fattura || '')).toLowerCase().indexOf(q) >= 0); }).reverse();
@@ -31801,26 +31808,36 @@ function ultimoGiornoMese(ds){
   var primoProssimo = (m===12) ? (y+1)+'-01-01' : y+'-'+String(m+1).padStart(2,'0')+'-01';
   return addDays(primoProssimo, -1);
 }
+function revTabLimita(){ if(Math.round((parseLD(revTabAl)-parseLD(revTabDal))/86400000)>400) revTabAl=addDays(revTabDal,400); }
 function cambiaRevTabDal(v){
   if(v<today()) v=today(); // niente date passate
   revTabDal=v;
-  var ultimo=ultimoGiornoMese(v);
-  if(!revTabAl || revTabAl<v || revTabAl>ultimo) revTabAl=ultimo;
+  if(!revTabAl || revTabAl<v) revTabAl=ultimoGiornoMese(v);
+  revTabLimita();
   renderRevenue();
 }
-// BUG TROVATO E CORRETTO: il campo "Al" aveva un limite "max" fissato alla fine del mese di "Dal",
-// che nel calendario del browser impediva fisicamente di navigare o scegliere un mese successivo
-// (sembrava "bloccato" su settembre). Ora "Al" è libero quanto "Dal": se scegli una data in un
-// mese diverso, è l'intero intervallo a spostarsi su quel mese, non il contrario.
+// Il campo "Al" è libero: si può scegliere anche un mese diverso da "Dal" (intervallo massimo 400 giorni).
 function cambiaRevTabAl(v){
   if(v<today()) v=today(); // niente date passate
-  if(v<revTabDal || v>ultimoGiornoMese(revTabDal)){
-    // La data scelta è fuori dal mese di "Dal": sposta tutto il range sul mese della data scelta.
-    revTabDal = v.slice(0,7)+'-01';
-    if(revTabDal<today()) revTabDal=today();
-  }
+  if(v<revTabDal) revTabDal=v;
   revTabAl=v;
+  revTabLimita();
   renderRevenue();
+}
+// Scelta rapida del mese: tutto il mese (dal giorno 1, o da oggi se è il mese corrente)
+function revTabMese(m){
+  revTabDal = (m+'-01'<today()) ? today() : m+'-01';
+  revTabAl = ultimoGiornoMese(m+'-01');
+  renderRevenue();
+}
+function revTabChipsHtml(){
+  var oggi=today(), y=parseInt(oggi.slice(0,4)), mm=parseInt(oggi.slice(5,7)), chips='';
+  for(var i=0;i<14;i++){
+    var mo=((mm-1+i)%12)+1, yy=y+Math.floor((mm-1+i)/12), m=yy+'-'+('0'+mo).slice(-2);
+    var att=(revTabAl===ultimoGiornoMese(m+'-01') && revTabDal===((m+'-01'<oggi)?oggi:m+'-01'));
+    chips+='<button class="btn btn-sm'+(att?' btn-primary':'')+'" onclick="revTabMese(\''+m+'\')">'+CP_MESI[mo-1].slice(0,3)+' '+String(yy).slice(2)+'</button> ';
+  }
+  return '<div style="font-size:11.5px;color:var(--text3);margin-bottom:6px">Scegli il mese da guardare:</div><div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px">'+chips+'</div>';
 }
 function renderRevenue() {
   var cfg=getRevenueConfig();
@@ -31830,7 +31847,8 @@ function renderRevenue() {
   if(revPeriodoAl<revPeriodoDal){ revPeriodoAl=addDays(revPeriodoDal,29); }
   if(!revTabDal){ revTabDal=today(); }
   if(revTabDal<today()){ revTabDal=today(); }
-  if(!revTabAl || revTabAl<revTabDal || revTabAl>ultimoGiornoMese(revTabDal)){ revTabAl=ultimoGiornoMese(revTabDal); }
+  if(!revTabAl || revTabAl<revTabDal){ revTabAl=ultimoGiornoMese(revTabDal); }
+  revTabLimita();
   if(_revRicercheCache===null){ _revCaricaRicerche(); } // parte in background, ridisegna da sola quando pronta
   if(_revMeteoCache===null){ _revCaricaMeteo(); } // idem, per il meteo previsto
 
@@ -32037,6 +32055,7 @@ function renderRevenue() {
 
       <div class="card">
         <div class="card-header"><span class="card-title">Prezzi consigliati per tipologia</span></div>
+        <div style="padding:10px 0 0">${revTabChipsHtml()}</div>
         <div style="margin-bottom:10px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end">
           <div class="form-group" style="margin:0"><label style="font-size:11px">Dal</label>
             <input type="date" value="${revTabDal}" min="${today()}" onchange="cambiaRevTabDal(this.value)">
@@ -32044,7 +32063,7 @@ function renderRevenue() {
           <div class="form-group" style="margin:0"><label style="font-size:11px">Al</label>
             <input type="date" value="${revTabAl}" min="${today()}" onchange="cambiaRevTabAl(this.value)">
           </div>
-          <div style="font-size:11px;color:var(--text3)">Resta sempre dentro un solo mese.</div>
+          <div style="font-size:11px;color:var(--text3)">Intervallo libero, anche su più mesi (massimo 400 giorni).</div><button class="btn btn-sm" onclick="revTabDal=today();revTabAl=addDays(today(),29);renderRevenue()">Prossimi 30 giorni</button>
           <div style="flex:1"></div>
           <button class="btn btn-sm" onclick="esportaPrezziConsigliatiCSV()">📥 Esporta CSV</button>
           <button class="btn btn-sm" onclick="esportaPrezziConsigliatiXLSX()">📥 Esporta Excel</button>
